@@ -1,6 +1,51 @@
 # Tumbledown
 
-An original top-down arcade racer for the browser. Two to four cars share one screen: fall behind the camera or
-tumble off a cliff and you are out of the round, and the last car left takes it.
+An original top-down arcade racer for the browser. Four cars share one picture: fall behind the camera or tumble off
+a cliff and you are out of the round, and the last car left takes it. First to five rounds wins.
 
-Work in progress.
+Play it at **https://idsija.github.io/tumbledown/** (once GitHub Pages is switched on, see below).
+
+## Playing
+
+- **One player:** W A S D or the arrow keys, Space to drift, E to fire. Gamepads and touch work too.
+- **Two players on one keyboard:** player 1 has W A S D, Space and E; player 2 has the arrows, Enter and /.
+- **Online:** press Online, then Host a game, and send the link to up to three friends. No accounts. Cars nobody
+  drives are the computer's. Whoever opens the link joins; the host presses Start.
+- Drive through the orange crates for a weapon: rocket, mortar, mines, oil, ram or magnet. Out of the round? Steer
+  the bomb sight and drop bombs on the ones still in.
+
+## How online play works
+
+The host's browser runs the real game (physics, rules, weapons) and sends a snapshot 30 times a second; each guest
+draws the game from those, a tenth of a second behind, and sends back its controls. Browsers talk to each other
+directly over WebRTC data channels ([Trystero](https://github.com/dmotz/trystero)); public Nostr relays are used
+only to introduce them, and the game's own messages never pass through a server. There is no server to run.
+
+Some strict networks (some offices, some mobile carriers) block direct connections between browsers. Those would
+need a TURN relay server, which this game does not have.
+
+## Publishing (GitHub Pages)
+
+`.github/workflows/pages.yml` builds the game and publishes it on every push to `main`. It needs Pages switched on
+once: in the repository, **Settings → Pages → Build and deployment → Source: GitHub Actions**. Then re-run the
+"Publish the game" workflow (or push to `main`).
+
+## Working on it
+
+```sh
+npm install
+npm run dev            # http://localhost:5173
+npm run check          # type check
+npm run build          # the site, in dist/
+npm run build:single   # one self-contained HTML file, in dist-single/
+```
+
+Test tools in `tools/` (they use the Chromium that Playwright installs):
+
+- `npx tsx tools/match.ts 1` plays a whole match headless with four computer drivers and weapons, and counts what
+  happened.
+- `node tools/shot.mjs out.png "q=high" '[steps]'` takes screenshots of scripted scenes.
+- `node tools/online.mjs out/` plays an online game between two pages on one machine (`?net=local` links them
+  over BroadcastChannel). With `node tools/relay.mjs` running and `RELAY=ws://localhost:7447`, it tests the real
+  WebRTC path through a local relay instead.
+- `node tools/bench.mjs` times frames with parts of the scene switched off.
