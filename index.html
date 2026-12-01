@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <title>Tumbledown</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="stage"></div>
+    <div id="hud">
+      <div class="title">Tumbledown</div>
+      <div id="speed"><b>0</b> km/h</div>
+      <div id="laps"></div>
+    </div>
+    <div id="help">W A S D or arrows to drive · Space to drift · R to reset · M for sound</div>
+    <div id="touch">
+      <div class="pad left">steer</div>
+      <div class="btn gas" data-touch="gas">Gas</div>
+      <div class="btn brake" data-touch="brake">Brake</div>
+      <div class="btn drift" data-touch="drift">Drift</div>
+    </div>
+    <div id="loading">Loading…</div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
