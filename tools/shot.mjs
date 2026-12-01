@@ -17,6 +17,10 @@ const steps = JSON.parse(drive);
 if (process.env.TOP) await page.evaluate(() => window.__game.topView(true));
 for (const s of steps) {
   if (s.js) await page.evaluate(s.js);
+  if (s.shot) {
+    await page.screenshot({ path: s.shot, timeout: 90000 }).catch((e) => console.log('SHOT FAILED', e.message.split('\n')[0]));
+    continue;
+  }
   if (s.at !== undefined) await page.evaluate((i) => window.__game.teleport(i), s.at);
   if (s.sim) await page.evaluate(([sec, c]) => window.__game.simAhead(sec, c), [s.sim, s.c ?? null]);
   else {

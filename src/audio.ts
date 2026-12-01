@@ -161,3 +161,99 @@ export function thump(strength: number) {
   ns.connect(f).connect(ng).connect(master);
   ns.start(t);
 }
+
+/** a short burst of filtered noise */
+function noiseHit(t: number, len: number, type: BiquadFilterType, f0: number, f1: number, gain: number, q = 0.8) {
+  const c = ctx!;
+  const ns = c.createBufferSource();
+  ns.buffer = noiseBuffer(c, len + 0.1);
+  const f = c.createBiquadFilter();
+  f.type = type;
+  f.Q.value = q;
+  f.frequency.setValueAtTime(f0, t);
+  f.frequency.exponentialRampToValueAtTime(f1, t + len);
+  const g = c.createGain();
+  g.gain.setValueAtTime(gain, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+  ns.connect(f).connect(g).connect(master);
+  ns.start(t);
+  ns.stop(t + len + 0.05);
+}
+
+function tone(t: number, type: OscillatorType, f0: number, f1: number, len: number, gain: number) {
+  const c = ctx!;
+  const o = c.createOscillator(),
+    g = c.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(f0, t);
+  o.frequency.exponentialRampToValueAtTime(f1, t + len);
+  g.gain.setValueAtTime(gain, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+  o.connect(g).connect(master);
+  o.start(t);
+  o.stop(t + len + 0.05);
+}
+
+/** A blast, strength 0..1: a deep thud and a long rumble. */
+export function boom(strength: number) {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  tone(t, 'sine', 140, 32, 0.7, 0.7 * strength);
+  noiseHit(t, 0.12, 'lowpass', 4000, 900, 0.5 * strength);
+  noiseHit(t, 1.3, 'lowpass', 700, 60, 0.45 * strength);
+}
+
+/** a rocket or shell leaving: a rising whoosh */
+export function launch() {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  noiseHit(t, 0.5, 'bandpass', 500, 2600, 0.35, 1.4);
+  tone(t, 'sine', 90, 50, 0.15, 0.25);
+}
+
+/** something dropped behind: a mine or oil */
+export function drop() {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  tone(t, 'triangle', 220, 90, 0.12, 0.3);
+  noiseHit(t, 0.1, 'lowpass', 1200, 300, 0.2);
+}
+
+/** a crate picked up: two bright notes */
+export function pickup() {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  tone(t, 'square', 660, 660, 0.09, 0.08);
+  tone(t + 0.08, 'square', 990, 990, 0.14, 0.08);
+}
+
+/** a ram hit or a magnet clonk: metal on metal */
+export function clang() {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  tone(t, 'square', 330, 300, 0.35, 0.09);
+  tone(t, 'square', 467, 420, 0.3, 0.07);
+  noiseHit(t, 0.15, 'highpass', 3000, 1500, 0.2);
+}
+
+/** a magnet or ram switching on: a buzzing rise */
+export function zap() {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  tone(t, 'sawtooth', 80, 240, 0.45, 0.12);
+}
+
+/** a car slipping on oil: a squeal */
+export function squeal() {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  noiseHit(t, 0.5, 'bandpass', 1800, 1300, 0.25, 6);
+}
+
+/** wood or stone giving way */
+export function crack(strength: number) {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  noiseHit(t, 0.18, 'highpass', 2500, 900, 0.3 * strength, 1.2);
+  tone(t, 'triangle', 180, 70, 0.16, 0.25 * strength);
+}

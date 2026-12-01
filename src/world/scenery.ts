@@ -15,6 +15,7 @@ import type { Terrain } from './terrain';
 import type { Track } from '../track/track';
 import { WATER_LEVEL, fbm, lakeAmount } from '../track/course';
 import { RAPIER, GROUP, groups } from '../physics';
+import type { Breakables } from './breakables';
 import { WIND } from './grass';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -234,7 +235,7 @@ const smooth = (a: number, b: number, x: number) => {
 const gauss = (x: number, z: number, cx: number, cz: number, rx: number, rz: number) =>
   Math.exp(-(((x - cx) / rx) ** 2 + ((z - cz) / rz) ** 2));
 
-export function buildTrees(placed: Placed[], world: RAPIER.World) {
+export function buildTrees(placed: Placed[], world: RAPIER.World, breakables?: Breakables) {
   const group = new THREE.Group();
   group.name = 'trees';
   const leaf = leafTexture();
@@ -299,15 +300,32 @@ export function buildTrees(placed: Placed[], world: RAPIER.World) {
         crowns.setMatrixAt(i, m);
         cores?.setMatrixAt(i, m);
         trunks.setMatrixAt(i, m);
-        // a trunk the cars hit
-        const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(p.x, p.y + 1.5, p.z));
+        // a trunk the cars hit; its body stands at the foot of the tree, so a tree knocked loose falls over
+        const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(p.x, p.y, p.z).setRotation(q).setCanSleep(true));
         world.createCollider(
           RAPIER.ColliderDesc.cylinder(1.6, 0.3 * p.s + 0.1)
+            .setTranslation(0, 1.5, 0)
+            .setMass(160)
             .setFriction(0.5)
             .setRestitution(0.2)
             .setCollisionGroups(groups(GROUP.prop, 0xffff)),
           body,
         );
+        const crownY = (kind.pine ? kind.trunkH + 2.8 : kind.trunkH + kind.ry * 0.85) * p.s;
+        const crownR = Math.max(1, (kind.pine ? kind.rx * 0.7 : Math.min(kind.rx, kind.ry) * 0.75) * p.s);
+        breakables?.add({
+          kind: 'tree', body, meshes: [crowns, trunks, ...(cores ? [cores] : [])], index: i,
+          local: new THREE.Matrix4().makeScale(p.s, p.s, p.s),
+          x: p.x, z: p.z, x2: p.x, z2: p.z, reach: 2.4 + 0.3 * p.s, hitSpeed: 14, blast: 1,
+          // loose, it gets its crown as a ball, heavy and high up, so it topples and lies on its leaves
+          onBreak: (pc) => [
+            world.createCollider(
+              RAPIER.ColliderDesc.ball(crownR).setTranslation(0, crownY, 0).setMass(260).setFriction(0.9).setRestitution(0.05)
+                .setCollisionGroups(groups(GROUP.prop, 0xffff)),
+              pc.body,
+            ),
+          ],
+        });
       });
       // crowns cast shadows on the ground but not on themselves, or every crown is a dark lump
       crowns.receiveShadow = false;
@@ -352,7 +370,7 @@ function mergeGeos(list: THREE.BufferGeometry[]) {
 
 // ---------------- bushes and rocks ----------------
 
-export function buildBushesAndRocks(terrain: Terrain, track: Track, world: RAPIER.World, clear: Clearing[] = []) {
+export function buildBushesAndRocks(terrain: Terrain, track: Track, world: RAPIER.World, clear: Clearing[] = [], breakables?: Breakables) {
   seed = 777;
   const group = new THREE.Group();
   group.name = 'bushes-rocks';
@@ -453,8 +471,16 @@ export function buildBushesAndRocks(terrain: Terrain, track: Track, world: RAPIE
       m.compose(new THREE.Vector3(p.x, p.y + 0.15 * p.s, p.z), q, new THREE.Vector3(p.s, p.s, p.s));
       rim.setMatrixAt(i, m);
       if (p.s > 0.7) {
-        const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(p.x, p.y + 0.15 * p.s, p.z));
-        world.createCollider(RAPIER.ColliderDesc.ball(p.s * 0.9).setFriction(0.6).setCollisionGroups(groups(GROUP.prop, 0xffff)), body);
+        const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(p.x, p.y + 0.15 * p.s, p.z).setRotation(q));
+        world.createCollider(
+          RAPIER.ColliderDesc.ball(p.s * 0.9).setMass(220 * p.s * p.s * p.s).setFriction(0.6).setRestitution(0.1).setCollisionGroups(groups(GROUP.prop, 0xffff)),
+          body,
+        );
+        // only a blast moves a rock
+        breakables?.add({
+          kind: 'rock', body, meshes: [rim], index: i, local: new THREE.Matrix4().makeScale(p.s, p.s, p.s),
+          x: p.x, z: p.z, x2: p.x, z2: p.z, reach: 0, hitSpeed: Infinity, blast: 0.7,
+        });
       }
     });
     rim.castShadow = true;

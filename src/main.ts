@@ -10,15 +10,19 @@ import { buildGround, buildWater, makeFieldTexture } from './world/ground';
 import { GrassField, buildFlowers, Trail } from './world/grass';
 import { placeTrees, buildTrees, buildBushesAndRocks } from './world/scenery';
 import { Dust, SkidMarks } from './world/effects';
-import { Windmill, buildFences, HayBales } from './world/props';
+import { Breakables } from './world/breakables';
+import { Scorches, boomFx } from './world/blasts';
+import { Windmill, buildFences, buildLedges, HayBales } from './world/props';
 import { Birds } from './world/birds';
 import { courseLayout } from './world/layout';
-import { startAudio, toggleMute, updateAudio, thump } from './audio';
+import { startAudio, toggleMute, updateAudio, thump, boom, launch, drop, pickup, clang, zap, squeal, crack } from './audio';
 import type { Car as CarT } from './car/car';
-import { readControls, emptyControls, endControls, wasPressed, padStartPressed, type Controls } from './input';
+import { readControls, emptyControls, endControls, wasPressed, padStartPressed, usesTouch, type Controls } from './input';
 import { params, QUALITY, QUALITY_CHOICE, nextQualityChoice, qualityLabel } from './config';
 import { Match, type Racer } from './game/match';
 import { Hud } from './game/hud';
+import { Weapons, WEAPONS } from './game/weapons';
+import { WeaponArt } from './game/weaponArt';
 import { FrameMeter, AutoScaler } from './game/perf';
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -42,20 +46,26 @@ async function boot() {
   const flowerMesh = buildFlowers(terrain, field, trail, grassCenter);
   view.scene.add(grassMesh, flowerMesh);
   const layout = courseLayout(track, terrain);
-  const trees = buildTrees(placeTrees(terrain, track, layout.clearings), world);
-  const bushes = buildBushesAndRocks(terrain, track, world, layout.clearings);
+  // fences, trees and big rocks stand fixed until something knocks them loose
+  const breakables = new Breakables(world);
+  const trees = buildTrees(placeTrees(terrain, track, layout.clearings), world, breakables);
+  const bushes = buildBushesAndRocks(terrain, track, world, layout.clearings, breakables);
   view.scene.add(trees, bushes);
   const W = layout.windmill;
   const windmill = new Windmill(W.x, W.y, W.z, W.facing, world);
   view.scene.add(windmill.root);
-  view.scene.add(buildFences(terrain, track, world, layout.fences));
+  view.scene.add(buildFences(terrain, track, world, layout.fences, breakables));
+  view.scene.add(buildLedges(terrain, track, world, layout.cliffs, breakables));
   const bales = new HayBales(layout.bales, world);
   view.scene.add(bales.mesh);
   const birds = new Birds(terrain, layout.birds);
   view.scene.add(birds.mesh);
   const dust = new Dust();
   const marks = new SkidMarks();
-  view.scene.add(dust.mesh, marks.mesh);
+  const scorches = new Scorches(terrain);
+  view.scene.add(dust.mesh, marks.mesh, scorches.mesh);
+  /** seconds of simulation, for things that fade */
+  let simT = 0;
   // what the tyres throw up and leave behind, once per physics step
   const tyreEffects = (c: CarT, id: number) => {
     const v = c.body.linvel();
@@ -115,9 +125,54 @@ async function boot() {
         if (match.state === 'race') hud.toast(`${names(r)} ${r.human >= 0 && match.humans === 1 ? 'are' : 'is'} out`, r.colour);
       }
     },
+    roundStart: () => weapons.reset(),
   });
+
+  // weapons: crates along the road, and what they hand out
+  const weapons = new Weapons(match, track, terrain, breakables, bales.bodies);
+  const weaponArt = new WeaponArt(terrain, weapons.crates, match.racers);
+  view.scene.add(weaponArt.group);
+  /** how much a thing at (x, z) matters to the picture: 1 in the middle, less further out */
+  const nearFocus = (x: number, z: number) => {
+    const p = rig.focus;
+    return Math.max(0, 1 - Math.hypot(x - p.x, z - p.z) / 60);
+  };
+  weapons.events = {
+    boom: (x, y, z, r, kind) => {
+      boomFx(dust, x, y, z, r);
+      if (kind !== 'fizzle') scorches.add(x, z, r, simT);
+      trail.stamp(x, z, r * 0.7, 1);
+      const k = nearFocus(x, z) * (kind === 'fizzle' ? 0.5 : 1);
+      rig.bump(k * (menuOpen ? 0.25 : 0.7));
+      if (!menuOpen) boom(0.35 + k * 0.65);
+    },
+    fired: (_r, kind) => {
+      if (menuOpen) return;
+      if (kind === 'rocket' || kind === 'mortar') launch();
+      else if (kind === 'mine' || kind === 'oil') drop();
+      else zap();
+    },
+    got: (r) => {
+      if (!menuOpen && r.human >= 0) pickup();
+    },
+    hit: (v, by, how) => {
+      if (menuOpen) return;
+      if (how === 'ram' || how === 'magnet') clang();
+      else if (how === 'oil' && v.human >= 0) squeal();
+      if (how === 'ram' && by && match.state === 'race') hud.toast(`${names(by)} rammed ${names(v)}`, by.colour);
+    },
+  };
+  breakables.onBreak = (p) => {
+    const t = p.body.translation();
+    const leaves = p.kind === 'tree';
+    for (let i = 0; i < (leaves ? 10 : 5); i++)
+      dust.emit(t.x, t.y + (leaves ? 3 + Math.random() * 2 : 0.5), t.z, (Math.random() - 0.5) * 4, 1.5, (Math.random() - 0.5) * 4, leaves ? 0.7 : 0.45, 1.1, leaves ? 1 : 0);
+    if (!menuOpen) crack(0.3 + nearFocus(t.x, t.z) * 0.7);
+  };
   const startMatch = (humans: number) => {
     menuOpen = humans === 0;
+    breakables.reset();
+    scorches.clear();
     hud.showMenu(menuOpen);
     match.start(humans);
     const f = match.focus();
@@ -143,9 +198,21 @@ async function boot() {
   let topView = false;
   const human = (p: number) => (p === 0 && scripted ? scripted : readControls(p, match.humans >= 2));
 
+  const ctl: Controls[] = [];
   const physicsStep = () => {
-    for (const r of match.racers) if (r.alive) r.car.update(STEP, match.controlsFor(r, human));
+    simT += STEP;
+    // what each driver asks for; a person who is out still steers a bomb sight
+    for (const r of match.racers) ctl[r.id] = r.alive ? match.controlsFor(r, human) : r.human >= 0 ? human(r.human) : emptyControls();
+    weapons.step(STEP, ctl);
+    for (const r of match.racers) if (r.alive) r.car.update(STEP, ctl[r.id]);
     world.step();
+    breakables.carHits(
+      match.alive.map((r) => {
+        const t = r.car.body.translation(),
+          v = r.car.body.linvel();
+        return { x: t.x, z: t.z, vx: v.x, vz: v.z, speed: r.car.speed, ram: weapons.state.arms[r.id].ramT > 0, collider: r.car.collider };
+      }),
+    );
     for (const r of match.racers) {
       r.car.snapshot();
       if (!r.alive) continue;
@@ -191,7 +258,7 @@ async function boot() {
       const f = match.focus();
       if (f) rig.snap(f.x, f.y, f.z);
     },
-    simAhead, topView: (on: boolean) => (topView = on), match, track, terrain, world, view, rig, grass,
+    simAhead, topView: (on: boolean) => (topView = on), match, track, terrain, world, view, rig, grass, weapons, breakables,
     get car() {
       return match.racers[0].car;
     },
@@ -252,6 +319,10 @@ async function boot() {
     grass.update(view.camera, grassCenter);
     windmill.update(dt, 1);
     bales.update();
+    breakables.update(simT);
+    scorches.update(simT);
+    weapons.camYaw = rig.yaw;
+    weaponArt.draw(weapons.state, match.racers, f, dt, dust);
     birds.update(
       dt,
       match.alive.map((r) => {
@@ -291,6 +362,21 @@ async function boot() {
       hud.setFps(meter.fps, auto ? scaler.scale : 1);
     }
     hud.update(match, names);
+    hud.setArms(match, (r) => {
+      const a = weapons.state.arms[r.id];
+      if (match.state !== 'race' && match.state !== 'countdown') return null;
+      if (!a.kind) return null;
+      return [WEAPONS[a.kind].name + (a.uses > 1 ? ` ×${a.uses}` : ''), WEAPONS[a.kind].colour];
+    });
+    for (let i = 0; i < 2; i++) {
+      const r = match.racers.find((x) => x.human === i);
+      const a = r && weapons.state.arms[r.id];
+      const key = usesTouch() ? 'Fire' : match.humans >= 2 ? (i === 0 ? 'E' : '/') : 'E';
+      if (!r || !a || menuOpen || match.state !== 'race') hud.setHeld(i, null);
+      else if (a.aimOn) hud.setHeld(i, a.cool > 0 ? `Bomb in ${Math.ceil(a.cool)}` : `Steer the sight · ${key} drops a bomb`, r.colour);
+      else if (a.kind) hud.setHeld(i, `${WEAPONS[a.kind].name}${a.uses > 1 ? ` ×${a.uses}` : ''} · ${key} to fire`, WEAPONS[a.kind].colour);
+      else hud.setHeld(i, null);
+    }
 
     if (postOff) view.renderer.render(view.scene, view.camera);
     else view.render();

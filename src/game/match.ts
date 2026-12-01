@@ -69,6 +69,8 @@ export interface MatchEvents {
   roundWon?: (r: Racer | null) => void;
   matchWon?: (r: Racer) => void;
   go?: () => void;
+  /** a new round is lined up (clear the road of anything left from the last one) */
+  roundStart?: () => void;
 }
 
 export class Match {
@@ -138,6 +140,7 @@ export class Match {
     order.forEach((r, k) => this.placeOnGrid(r, i, k));
     this.state = 'countdown';
     this.t = 0;
+    this.events.roundStart?.();
   }
 
   private gridAt(i: number) {

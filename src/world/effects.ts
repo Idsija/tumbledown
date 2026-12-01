@@ -2,7 +2,7 @@
 // slides. Both are pools reused round and round, drawn in one batch each.
 
 import * as THREE from 'three/webgpu';
-import { attribute, instancedDynamicBufferAttribute, color, mix, instanceIndex, hash, mx_noise_float, positionLocal, smoothstep, normalLocal } from 'three/tsl';
+import { attribute, instancedDynamicBufferAttribute, color, mix, instanceIndex, hash, mx_noise_float, positionLocal, smoothstep, normalLocal, clamp } from 'three/tsl';
 import { ToonMaterial } from '../render/lighting';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -18,7 +18,7 @@ interface Puff {
   age: number;
   life: number;
   size: number;
-  /** 0 dust, 1 grass bits (green) */
+  /** 0 dust, 1 grass bits (green), 2 smoke, 3 fire (turns to smoke as it cools) */
   kind: number;
 }
 
@@ -29,8 +29,10 @@ export class Dust {
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
   private kinds: THREE.InstancedBufferAttribute;
+  private at = new THREE.Vector3();
+  private sc = new THREE.Vector3();
 
-  constructor(private max = 360) {
+  constructor(private max = 520) {
     const geo = new THREE.IcosahedronGeometry(1, 1);
     // per puff: what it is (0 dust, 1 grass) and how much of it is left. As it fades it breaks up into fluffy bits
     // (a cut-out by noise) rather than turning see-through, so it stays a soft opaque puff and needs no sorting.
@@ -42,7 +44,13 @@ export class Dust {
     const tone = (hash(instanceIndex.add(3)) as N).mul(0.08).add(0.96);
     // pale on top, as if lit through
     const top = smoothstep(-0.2, 0.9, (normalLocal as N).y).mul(0.25);
-    mat.colorNode = mix(color(0xeed3a8), color(0x9cc45a), k.x).mul(tone).add(top.mul(0.12)) as N;
+    const grass = clamp(k.x, 0, 1),
+      smoke = clamp(k.x.sub(1), 0, 1),
+      fire = clamp(k.x.sub(2), 0, 1);
+    const base = mix(mix(mix(color(0xeed3a8), color(0x9cc45a), grass), color(0x9b93a6), smoke), color(0xff9a3a), fire);
+    mat.colorNode = base.mul(tone).add(top.mul(0.12)) as N;
+    // fire glows, hottest when fresh
+    mat.emissiveNode = mix(color(0xff3a08), color(0xffb04a), fire.mul(fire)).mul(fire.mul(1.6)) as N;
     const n = smoothstep(-0.55, 0.55, mx_noise_float((positionLocal as N).mul(2.3).add(seed)) as N);
     mat.opacityNode = k.y.sub(n).add(0.5);
     this.mesh = new THREE.InstancedMesh(geo, mat, max);
@@ -76,7 +84,8 @@ export class Dust {
       p.age += dt;
       p.vx *= drag;
       p.vz *= drag;
-      p.vy = p.vy * drag + 0.6 * dt; // warm dust drifts up a little
+      // warm dust drifts up a little; smoke and fire rise
+      p.vy = p.vy * drag + (p.kind === 3 ? 4 : p.kind === 2 ? 1.6 : 0.6) * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
@@ -86,9 +95,9 @@ export class Dust {
       const a = 1.05 - Math.pow(t, 0.8) * 1.1;
       if (a <= 0.02) continue;
       this.q.set(0, Math.sin(p.age), 0, Math.cos(p.age));
-      this.m.compose(new THREE.Vector3(p.x, p.y, p.z), this.q, new THREE.Vector3(s, s * 0.8, s));
+      this.m.compose(this.at.set(p.x, p.y, p.z), this.q, this.sc.set(s, s * 0.8, s));
       this.mesh.setMatrixAt(n, this.m);
-      this.kinds.setXY(n, p.kind, a);
+      this.kinds.setXY(n, p.kind === 3 ? 2 + Math.max(0, 1 - t * 2.6) : p.kind, a);
       n++;
     }
     this.mesh.count = n;

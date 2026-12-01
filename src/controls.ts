@@ -10,6 +10,8 @@ export interface Controls {
   handbrake: boolean;
   /** pressed this frame: put the car back on the road */
   reset: boolean;
+  /** held: use the weapon you carry (it fires on the press) */
+  fire: boolean;
 }
 
-export const emptyControls = (): Controls => ({ throttle: 0, brake: 0, steer: 0, handbrake: false, reset: false });
+export const emptyControls = (): Controls => ({ throttle: 0, brake: 0, steer: 0, handbrake: false, reset: false, fire: false });

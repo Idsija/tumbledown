@@ -57,3 +57,15 @@ body.touch .menu-card .touch-only { display: block; }
 body.menu-open #help, body.menu-open #touch { display: none; }
 .toast { position: fixed; top: calc(max(12px, env(safe-area-inset-top)) + 40px); left: 50%; transform: translateX(-50%) translateY(-6px); padding: 4px 12px; border-radius: 999px; background: var(--c); color: #fff; font-weight: 900; font-size: 14px; text-shadow: 0 1px 0 rgba(0,0,0,.25); opacity: 0; transition: opacity .25s, transform .25s; }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+.chip .arm { font-size: 11px; font-weight: 900; color: #fff; padding: 1px 7px; border-radius: 999px; text-shadow: 0 1px 0 rgba(0,0,0,.25); white-space: nowrap; }
+.chip .arm.gone { display: none; }
+.held { position: fixed; bottom: calc(max(12px, env(safe-area-inset-bottom)) + 26px); left: 50%; transform: translateX(-50%); padding: 6px 16px; border-radius: 999px; background: var(--c); color: #fff; font-weight: 900; font-size: 16px; text-shadow: 0 1px 0 rgba(0,0,0,.3); box-shadow: 0 3px 0 rgba(43,35,64,.25); white-space: nowrap; pointer-events: none; }
+.held.gone { display: none; }
+.held.pop { animation: heldpop .35s ease-out; }
+@keyframes heldpop { 0% { transform: translateX(-50%) scale(.6); } 60% { transform: translateX(-50%) scale(1.12); } 100% { transform: translateX(-50%) scale(1); } }
+.game-hud.two .held.p0 { left: 27%; }
+.game-hud.two .held.p1 { left: 73%; }
+body.touch .held { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 8px); left: 42%; }
+.game-hud.menu-open .held { display: none; }
+#touch .fire { right: 124px; bottom: 104px; width: 70px; height: 70px; background: rgba(255,122,61,.45); border-color: rgba(255,200,160,.85); }
