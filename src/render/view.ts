@@ -4,7 +4,7 @@
 // makes a landscape read as a model on a table.
 
 import * as THREE from 'three/webgpu';
-import { pass, uniform, mix, screenUV, smoothstep, fog, rangeFogFactor, vec4, abs, float, vec2, max, length } from 'three/tsl';
+import { pass, uniform, mix, screenUV, smoothstep, fog, rangeFogFactor, vec4, abs, float, vec2, max, length, Fn, texture, screenCoordinate, fract, dot, cos, sin, add } from 'three/tsl';
 import { gaussianBlur } from 'three/examples/jsm/tsl/display/GaussianBlurNode.js';
 import { bloom } from 'three/examples/jsm/tsl/display/BloomNode.js';
 import { QUALITY, params } from '../config';
@@ -27,6 +27,23 @@ export const TILT = {
   /** how strong the blur is at full, in pixels at 1080 rows */
   sigma: 5,
 };
+
+/**
+ * Soft shadow edges for less: four hardware-filtered reads of the shadow map, two near and two further out, turned
+ * a different way at each pixel so the edge comes out as a fine soft dither instead of steps. The stock filter does
+ * five reads, each with its own square root, sine and cosine.
+ */
+const SHADOW_SOFT = 3; // texels
+const softShadow = Fn(({ depthTexture, shadowCoord }: { depthTexture: THREE.DepthTexture; shadowCoord: N }) => {
+  const r = float(SHADOW_SOFT / QUALITY.shadowMap);
+  const ign = fract(float(52.9829189).mul(fract(dot((screenCoordinate as N).xy, vec2(0.06711056, 0.00583715)))));
+  const phi = ign.mul(Math.PI * 2);
+  const c = cos(phi).mul(r),
+    s = sin(phi).mul(r);
+  const tap = (x: number, y: number) =>
+    (texture(depthTexture, shadowCoord.xy.add(vec2(c.mul(x).sub(s.mul(y)), s.mul(x).add(c.mul(y))))) as N).compare(shadowCoord.z);
+  return add(tap(0.45, 0), tap(0, 0.95), tap(-0.45, 0), tap(0, -0.95)).mul(0.25);
+});
 
 export class View {
   readonly renderer: THREE.WebGPURenderer;
@@ -56,7 +73,8 @@ export class View {
     sun.shadow.mapSize.set(QUALITY.shadowMap, QUALITY.shadowMap);
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.04;
-    sun.shadow.radius = 3;
+    sun.shadow.radius = SHADOW_SOFT;
+    (sun.shadow as unknown as { filterNode: unknown }).filterNode = softShadow;
     this.scene.add(sun, sun.target);
 
     addEventListener('resize', () => this.resize());
@@ -83,7 +101,9 @@ export class View {
     }
     if (QUALITY.bloom) {
       // only what is brighter than white glows: lamps, fire, sparks
+      // a quarter of the resolution is plenty for a glow, and a sixteenth of the work of full
       const glow = bloom(color, 0.3, 0.4, 1.0) as N;
+      glow.setResolutionScale(0.25);
       out = out.add(glow);
     }
     // a gentle darkening into the corners
@@ -111,6 +131,8 @@ export class View {
   }
 
   render() {
-    this.pipeline.render();
+    // with neither blur nor glow there's nothing to finish, so draw straight to the screen and skip a whole copy
+    if (!QUALITY.tiltShift && !QUALITY.bloom) this.renderer.render(this.scene, this.camera);
+    else this.pipeline.render();
   }
 }

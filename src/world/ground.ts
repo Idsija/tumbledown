@@ -3,9 +3,10 @@
 // shadows shape them); cliffs and cut banks keep their real slope and turn to the shade.
 
 import * as THREE from 'three/webgpu';
-import { texture, positionWorld, vec2, vec3, mix, smoothstep, abs, color, mx_noise_float, mx_worley_noise_float, attribute, float, max, clamp, sin, uniform, time } from 'three/tsl';
+import { texture, positionWorld, vec2, mix, smoothstep, abs, color, attribute, float, max, clamp, sin, uniform, time } from 'three/tsl';
 import { Terrain, TERRAIN_RES } from './terrain';
 import { ToonMaterial } from '../render/lighting';
+import { detailTex, DETAIL } from '../render/noise';
 import { WATER_LEVEL } from '../track/course';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -44,9 +45,21 @@ export function fieldUV(t: Terrain, xz: N) {
   return xz.add(t.half).div(TERRAIN_RES).add(0.5).div(t.n);
 }
 
+/** Gradient noise in about -1..1 from the detail picture: channel r or g has 16 cells a tile, a has 40. */
+const dn = (xz: N, perMetre: number, ch: 'r' | 'g' | 'a') => {
+  const k = perMetre / (ch === 'a' ? DETAIL.a : DETAIL.rg);
+  return (texture(detailTex, xz.mul(k)) as N)[ch].mul(2).sub(1);
+};
+/** distance to the nearest stone at `perMetre` stones a metre, in stone cells */
+const stones = (xz: N, perMetre: number) => (texture(detailTex, xz.mul(perMetre / DETAIL.cells)) as N).b.mul(0.5);
+
+/** The land is cut into square pieces so only the pieces in view (or in the sun's shadow box) are drawn. */
+const CHUNK = 48;
+
 export function buildGround(t: Terrain, fieldTex: THREE.DataTexture) {
   const n = t.n;
-  const geo = new THREE.BufferGeometry();
+  // the whole grid first, so normals are smooth across the seams between pieces
+  const full = new THREE.BufferGeometry();
   const pos = new Float32Array(n * n * 3);
   for (let iz = 0; iz < n; iz++) {
     for (let ix = 0; ix < n; ix++) {
@@ -56,37 +69,27 @@ export function buildGround(t: Terrain, fieldTex: THREE.DataTexture) {
       pos[k * 3 + 2] = iz * TERRAIN_RES - t.half;
     }
   }
-  const idx = new Uint32Array((n - 1) * (n - 1) * 6);
-  let p = 0;
-  for (let iz = 0; iz < n - 1; iz++) {
-    for (let ix = 0; ix < n - 1; ix++) {
-      const a = iz * n + ix,
-        b = a + 1,
-        c = a + n,
-        d = c + 1;
-      // split each square along the diagonal that follows the ground better
-      if (Math.abs(t.heights[a] - t.heights[d]) < Math.abs(t.heights[b] - t.heights[c])) {
-        idx[p++] = a;
-        idx[p++] = c;
-        idx[p++] = d;
-        idx[p++] = a;
-        idx[p++] = d;
-        idx[p++] = b;
-      } else {
-        idx[p++] = a;
-        idx[p++] = c;
-        idx[p++] = b;
-        idx[p++] = b;
-        idx[p++] = c;
-        idx[p++] = d;
+  const split = (a: number, b: number, c: number, d: number) => Math.abs(t.heights[a] - t.heights[d]) < Math.abs(t.heights[b] - t.heights[c]);
+  const quads = (x0: number, z0: number, x1: number, z1: number, at: (k: number) => number, out: number[]) => {
+    for (let iz = z0; iz < z1; iz++) {
+      for (let ix = x0; ix < x1; ix++) {
+        const a = iz * n + ix,
+          b = a + 1,
+          c = a + n,
+          d = c + 1;
+        // split each square along the diagonal that follows the ground better
+        if (split(a, b, c, d)) out.push(at(a), at(c), at(d), at(a), at(d), at(b));
+        else out.push(at(a), at(c), at(b), at(b), at(c), at(d));
       }
     }
-  }
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setIndex(new THREE.BufferAttribute(idx, 1));
-  geo.computeVertexNormals();
+  };
+  const all: number[] = [];
+  quads(0, 0, n - 1, n - 1, (k) => k, all);
+  full.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  full.setIndex(all);
+  full.computeVertexNormals();
   // keep the true steepness for the paint, and light gentle ground as if it were flat
-  const nrm = geo.getAttribute('normal') as THREE.BufferAttribute;
+  const nrm = full.getAttribute('normal') as THREE.BufferAttribute;
   const steep = new Float32Array(n * n);
   for (let k = 0; k < n * n; k++) {
     const ny = nrm.getY(k);
@@ -98,8 +101,6 @@ export function buildGround(t: Terrain, fieldTex: THREE.DataTexture) {
     const l = Math.hypot(x, y, z);
     nrm.setXYZ(k, x / l, y / l, z / l);
   }
-  geo.setAttribute('steep', new THREE.BufferAttribute(steep, 1));
-  geo.computeBoundingSphere();
 
   const mat = new ToonMaterial();
   const wp = positionWorld as N;
@@ -109,9 +110,12 @@ export function buildGround(t: Terrain, fieldTex: THREE.DataTexture) {
     grass = f.a,
     h = wp.y;
   const e = abs(lat).sub(half); // metres beyond the road edge
-  const n1 = mx_noise_float(wp.xz.mul(0.09)) as N;
-  const n2 = mx_noise_float(wp.xz.mul(0.6)) as N;
-  const n3 = mx_noise_float(wp.xz.mul(2.7)) as N;
+  // one read gives the broad noise and the gravel patches, one each the middle and the fine noise
+  const big = texture(detailTex, wp.xz.mul(0.09 / DETAIL.rg)) as N;
+  const n1 = big.r.mul(2).sub(1);
+  const gravelN = big.a.mul(2).sub(1);
+  const n2 = dn(wp.xz, 0.6, 'g');
+  const n3 = dn(wp.xz, 2.7, 'r');
   // land: deep green where grass grows thick, a yellower meadow where it thins, bare earth where none grows
   let c: N = mix(GROUND.meadow, GROUND.grassDeep.mul(0.72), smoothstep(0.2, 0.9, grass.add(n1.mul(0.25))));
   c = mix(GROUND.earth, c, smoothstep(0.05, 0.35, grass.add(n2.mul(0.08))));
@@ -127,9 +131,9 @@ export function buildGround(t: Terrain, fieldTex: THREE.DataTexture) {
   road = mix(road, GROUND.meadow.mul(0.92), crown.mul(0.75));
   // darker, damper patches, and loose gravel: pale stones with a shadowed lower edge, thicker away from the ruts
   road = mix(road, GROUND.rut.mul(0.95), smoothstep(0.25, 0.55, n1.mul(0.7).add(n2.mul(0.5))).mul(0.35));
-  const gravel = smoothstep(-0.2, 0.4, (mx_noise_float(wp.xz.mul(0.22).add(9)) as N)).mul(float(1).sub(ruts.mul(0.8)));
-  const cellA = mx_worley_noise_float(wp.xz.mul(1.5)) as N;
-  const cellB = mx_worley_noise_float(wp.xz.mul(1.5).add(vec2(0.07, 0.09))) as N;
+  const gravel = smoothstep(-0.2, 0.4, gravelN).mul(float(1).sub(ruts.mul(0.8)));
+  const cellA = stones(wp.xz, 1.5);
+  const cellB = stones(wp.xz.add(vec2(0.07 / 1.5, 0.09 / 1.5)), 1.5);
   const some = smoothstep(-0.05, 0.25, n3);
   const stone = smoothstep(0.18, 0.11, cellA).mul(gravel).mul(some);
   const under = smoothstep(0.2, 0.12, cellB).sub(stone).clamp(0, 1).mul(gravel).mul(some);
@@ -150,11 +154,50 @@ export function buildGround(t: Terrain, fieldTex: THREE.DataTexture) {
   c = mix(c, bed, smoothstep(0.0, 0.5, below));
   mat.colorNode = c;
 
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.receiveShadow = true;
-  mesh.castShadow = true;
-  mesh.name = 'ground';
-  return mesh;
+  // the pieces: each its own small grid, copied out of the whole
+  const group = new THREE.Group();
+  group.name = 'ground';
+  const cells = n - 1;
+  for (let cz = 0; cz < cells; cz += CHUNK) {
+    for (let cx = 0; cx < cells; cx += CHUNK) {
+      const x1 = Math.min(cells, cx + CHUNK),
+        z1 = Math.min(cells, cz + CHUNK);
+      const w = x1 - cx + 1;
+      const count = w * (z1 - cz + 1);
+      const p = new Float32Array(count * 3),
+        nn = new Float32Array(count * 3),
+        st = new Float32Array(count);
+      const local = (k: number) => {
+        const ix = k % n,
+          iz = Math.floor(k / n);
+        return (iz - cz) * w + (ix - cx);
+      };
+      for (let iz = cz; iz <= z1; iz++)
+        for (let ix = cx; ix <= x1; ix++) {
+          const k = iz * n + ix,
+            j = (iz - cz) * w + (ix - cx);
+          p.set(pos.subarray(k * 3, k * 3 + 3), j * 3);
+          nn[j * 3] = nrm.getX(k);
+          nn[j * 3 + 1] = nrm.getY(k);
+          nn[j * 3 + 2] = nrm.getZ(k);
+          st[j] = steep[k];
+        }
+      const idx: number[] = [];
+      quads(cx, cz, x1, z1, local, idx);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(p, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(nn, 3));
+      geo.setAttribute('steep', new THREE.BufferAttribute(st, 1));
+      geo.setIndex(idx);
+      geo.computeBoundingSphere();
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.receiveShadow = true;
+      mesh.castShadow = true;
+      group.add(mesh);
+    }
+  }
+  full.dispose();
+  return group;
 }
 
 /** The lake: a see-through surface over the bed (which the ground paints by depth), clear and green at the
@@ -167,14 +210,16 @@ export function buildWater(t: Terrain, fieldTex: THREE.DataTexture) {
   const wp = positionWorld as N;
   const f = texture(fieldTex, fieldUV(t, wp.xz)) as N;
   const depth = (waterLevelU as N).sub(f.r);
-  const n = mx_noise_float(wp.xz.mul(0.18).add(vec2(time.mul(0.05), 0))) as N;
-  const n2 = mx_noise_float(wp.xz.mul(0.9).sub(vec2(0, time.mul(0.12)))) as N;
+  const n = dn(wp.xz.add(vec2(time.mul(0.05 / 0.18), 0)), 0.18, 'r');
+  const n2 = dn(wp.xz.sub(vec2(0, time.mul(0.12 / 0.9))), 0.9, 'g');
   // rings that travel in toward the shore
   const ring = sin(depth.mul(5.5).add(time.mul(1.4)).add(n.mul(5)));
   const rings = smoothstep(0.86, 0.97, ring).mul(smoothstep(1.8, 0.4, depth)).mul(0.85);
   const foam = smoothstep(0.32, 0.05, depth.add(n2.mul(0.08)));
-  const n3 = mx_noise_float(vec3(wp.x.mul(2.2), wp.z.mul(2.2), time.mul(0.9))) as N;
-  const glint = smoothstep(0.74, 0.8, n3).mul(smoothstep(0.5, 3, depth)).mul(0.6);
+  // glints: two fine patterns drifting across each other; where both peak, a spark
+  const g1 = dn(wp.xz.add(vec2(time.mul(0.31), time.mul(0.13))), 2.2, 'a');
+  const g2 = dn(wp.xz.mul(1.3).sub(vec2(time.mul(0.17), time.mul(0.37))).add(5.1), 2.2, 'a');
+  const glint = smoothstep(0.95, 1.1, g1.add(g2)).mul(smoothstep(0.5, 3, depth)).mul(0.6);
   const white = clamp(foam.add(rings).add(glint), 0, 1);
   const body = mix(color(0x9ff0dd), color(0x3d8fb8), smoothstep(0.3, 5, depth));
   mat.colorNode = mix(body, color(0xffffff), white);

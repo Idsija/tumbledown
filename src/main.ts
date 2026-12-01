@@ -7,7 +7,7 @@ import { CameraRig } from './render/cameraRig';
 import { buildTrack } from './track/course';
 import { Terrain } from './world/terrain';
 import { buildGround, buildWater, makeFieldTexture } from './world/ground';
-import { buildGrass, buildFlowers, Trail } from './world/grass';
+import { GrassField, buildFlowers, Trail } from './world/grass';
 import { placeTrees, buildTrees, buildBushesAndRocks } from './world/scenery';
 import { Dust, SkidMarks } from './world/effects';
 import { Windmill, buildFences, HayBales } from './world/props';
@@ -32,11 +32,13 @@ async function boot() {
   const terrain = new Terrain(track);
   addTerrainCollider(world, terrain);
   const field = makeFieldTexture(terrain);
-  view.scene.add(buildGround(terrain, field));
-  view.scene.add(buildWater(terrain, field));
+  const ground = buildGround(terrain, field);
+  const water = buildWater(terrain, field);
+  view.scene.add(ground, water);
   const trail = new Trail();
   const grassCenter = new THREE.Vector2();
-  const grassMesh = buildGrass(terrain, field, trail, grassCenter);
+  const grass = new GrassField(terrain, field, trail);
+  const grassMesh = grass.group;
   const flowerMesh = buildFlowers(terrain, field, trail, grassCenter);
   view.scene.add(grassMesh, flowerMesh);
   const layout = courseLayout(track, terrain);
@@ -170,7 +172,7 @@ async function boot() {
   /** tests: switch parts of the scene off to see what they cost */
   let postOff = false;
   const toggle = (off: string[], hide: boolean) => {
-    const parts: Record<string, THREE.Object3D> = { grass: grassMesh, flowers: flowerMesh, trees, bushes };
+    const parts: Record<string, THREE.Object3D> = { grass: grassMesh, flowers: flowerMesh, trees, bushes, ground, water };
     for (const k of off) if (parts[k]) parts[k].visible = !hide;
     if (off.includes('shadows')) view.renderer.shadowMap.enabled = !hide;
     if (off.includes('post')) postOff = hide;
@@ -189,7 +191,7 @@ async function boot() {
       const f = match.focus();
       if (f) rig.snap(f.x, f.y, f.z);
     },
-    simAhead, topView: (on: boolean) => (topView = on), match, track, terrain, world, view, rig,
+    simAhead, topView: (on: boolean) => (topView = on), match, track, terrain, world, view, rig, grass,
     get car() {
       return match.racers[0].car;
     },
@@ -247,6 +249,7 @@ async function boot() {
     // the grass square sits a little ahead of the framed point, where more of the picture is
     fwd.set(Math.sin(rig.yaw), 0, Math.cos(rig.yaw));
     grassCenter.set(rig.focus.x + fwd.x * 6, rig.focus.z + fwd.z * 6);
+    grass.update(view.camera, grassCenter);
     windmill.update(dt, 1);
     bales.update();
     birds.update(
@@ -279,7 +282,7 @@ async function boot() {
     // Auto quality: trade resolution and grass for frame rate
     if (auto && scaler.update(dt, meter.ms)) {
       view.setScale(scaler.scale);
-      grassMesh.userData.setDensity(scaler.density);
+      grass.setDensity(scaler.density);
       flowerMesh.userData.setDensity(scaler.density);
     }
     hudT -= dt;

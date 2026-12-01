@@ -5,10 +5,11 @@
 
 import * as THREE from 'three/webgpu';
 import {
-  attribute, color, mix, smoothstep, normalWorld, texture, uv, positionLocal, time, sin, vec3, float, instanceIndex,
-  hash, mx_noise_float, positionWorld,
+  attribute, color, mix, smoothstep, normalWorld, texture, uv, positionLocal, time, sin, vec3, vec2, float, instanceIndex,
+  hash, positionWorld, varying,
 } from 'three/tsl';
 import { ToonMaterial } from '../render/lighting';
+import { detailTex, DETAIL } from '../render/noise';
 import { QUALITY } from '../config';
 import type { Terrain } from './terrain';
 import type { Track } from '../track/track';
@@ -21,6 +22,28 @@ type N = any;
 
 let seed = 98765;
 const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+
+/** Gradient noise of a world position (about -1..1), worked out at the corners and passed to the pixels. */
+function cornerNoise(perMetre: number): N {
+  const p = positionWorld as N;
+  const k = perMetre / DETAIL.rg;
+  // height leans the pattern so it changes up a tree as well as across
+  const n = (texture(detailTex, vec2(p.x.add(p.y.mul(0.7)), p.z.sub(p.y.mul(0.4))).mul(k)) as N).g.mul(2).sub(1);
+  return varying(n);
+}
+
+/** Things are batched by area of this many metres, so an area out of view (and out of the sun's shadow box) is
+ * skipped as a whole. */
+const AREA = 96;
+function byArea<T extends { x: number; z: number }>(list: T[]): T[][] {
+  const m = new Map<string, T[]>();
+  for (const p of list) {
+    const k = `${Math.floor(p.x / AREA)},${Math.floor(p.z / AREA)}`;
+    if (!m.has(k)) m.set(k, []);
+    m.get(k)!.push(p);
+  }
+  return [...m.values()];
+}
 
 /** A soft clump of leaves on a transparent card, drawn once at start. */
 function leafTexture() {
@@ -243,7 +266,7 @@ export function buildTrees(placed: Placed[], world: RAPIER.World) {
       const mat = new ToonMaterial(leafy ? { alphaTest: 0.5, side: THREE.DoubleSide } : {});
       const tint = (hash(instanceIndex) as N).mul(0.18).add(0.91);
       const facing = smoothstep(-0.3, 0.85, (normalWorld as N).dot(sunDir));
-      const blotch = (mx_noise_float((positionWorld as N).mul(0.5)) as N).mul(0.15);
+      const blotch = cornerNoise(0.5).mul(0.15);
       // the core sits a touch darker, as the inside of a crown would
       mat.colorNode = mix(color(kind.a), color(kind.b), facing.add(blotch).clamp()).mul(tint).mul(leafy ? 1 : 0.74) as N;
       if (leafy) mat.opacityNode = texture(leaf, uv()).r as N;
@@ -256,40 +279,45 @@ export function buildTrees(placed: Placed[], world: RAPIER.World) {
       mat.positionNode = (positionLocal as N).add(vec3(wd.x.mul(amt), float(0), wd.y.mul(amt)));
       return mat;
     };
-    const crowns = new THREE.InstancedMesh(crownGeo, crownMat(true), list.length);
-    const cores = coreGeo ? new THREE.InstancedMesh(coreGeo, crownMat(false), list.length) : null;
+    const leafMat = crownMat(true);
+    const coreMat = coreGeo ? crownMat(false) : null;
     // trunk
     const tg = new THREE.CylinderGeometry(0.16, 0.32, kind.trunkH + 1.2, 7);
     tg.translate(0, (kind.trunkH + 1.2) / 2 - 0.3, 0);
-    const trunks = new THREE.InstancedMesh(tg, new ToonMaterial({ color: new THREE.Color(kind.trunk) }), list.length);
+    const trunkMat = new ToonMaterial({ color: new THREE.Color(kind.trunk) });
     const m = new THREE.Matrix4(),
       q = new THREE.Quaternion(),
       sc = new THREE.Vector3();
-    list.forEach((p, i) => {
-      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), p.rot);
-      sc.setScalar(p.s);
-      m.compose(new THREE.Vector3(p.x, p.y, p.z), q, sc);
-      crowns.setMatrixAt(i, m);
-      cores?.setMatrixAt(i, m);
-      trunks.setMatrixAt(i, m);
-      // a trunk the cars hit
-      const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(p.x, p.y + 1.5, p.z));
-      world.createCollider(
-        RAPIER.ColliderDesc.cylinder(1.6, 0.3 * p.s + 0.1)
-          .setFriction(0.5)
-          .setRestitution(0.2)
-          .setCollisionGroups(groups(GROUP.prop, 0xffff)),
-        body,
-      );
-    });
-    // crowns cast shadows on the ground but not on themselves, or every crown is a dark lump
-    crowns.receiveShadow = false;
-    if (cores) cores.receiveShadow = false;
-    for (const im of [crowns, trunks, ...(cores ? [cores] : [])]) {
-      im.castShadow = true;
-      if (im === trunks) im.receiveShadow = true;
-      im.computeBoundingSphere();
-      group.add(im);
+    for (const area of byArea(list)) {
+      const crowns = new THREE.InstancedMesh(crownGeo, leafMat, area.length);
+      const cores = coreGeo && coreMat ? new THREE.InstancedMesh(coreGeo, coreMat, area.length) : null;
+      const trunks = new THREE.InstancedMesh(tg, trunkMat, area.length);
+      area.forEach((p, i) => {
+        q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), p.rot);
+        sc.setScalar(p.s);
+        m.compose(new THREE.Vector3(p.x, p.y, p.z), q, sc);
+        crowns.setMatrixAt(i, m);
+        cores?.setMatrixAt(i, m);
+        trunks.setMatrixAt(i, m);
+        // a trunk the cars hit
+        const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(p.x, p.y + 1.5, p.z));
+        world.createCollider(
+          RAPIER.ColliderDesc.cylinder(1.6, 0.3 * p.s + 0.1)
+            .setFriction(0.5)
+            .setRestitution(0.2)
+            .setCollisionGroups(groups(GROUP.prop, 0xffff)),
+          body,
+        );
+      });
+      // crowns cast shadows on the ground but not on themselves, or every crown is a dark lump
+      crowns.receiveShadow = false;
+      if (cores) cores.receiveShadow = false;
+      for (const im of [crowns, trunks, ...(cores ? [cores] : [])]) {
+        im.castShadow = true;
+        if (im === trunks) im.receiveShadow = true;
+        im.computeBoundingSphere();
+        group.add(im);
+      }
     }
   }
   return group;
@@ -360,24 +388,26 @@ export function buildBushesAndRocks(terrain: Terrain, track: Track, world: RAPIE
     const facing = smoothstep(-0.3, 0.85, (normalWorld as N).dot(sunDir));
     mat.colorNode = mix(color(bk.a), color(bk.b), facing).mul((hash(instanceIndex) as N).mul(0.2).add(0.9)) as N;
     mat.opacityNode = texture(leaf, uv()).r as N;
-    const im = new THREE.InstancedMesh(geo, mat, list.length);
     // a solid heart, as the tree crowns have
     const coreGeo = coreGeometry(1.05, 0.72);
     coreGeo.translate(0, 0.9, 0);
     const coreMat = new ToonMaterial();
     coreMat.colorNode = mix(color(bk.a), color(bk.b), facing).mul((hash(instanceIndex) as N).mul(0.2).add(0.9)).mul(0.74) as N;
-    const core = new THREE.InstancedMesh(coreGeo, coreMat, list.length);
     const m = new THREE.Matrix4();
-    list.forEach((p, i) => {
-      m.compose(new THREE.Vector3(p.x, p.y - 0.1, p.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), p.rot), new THREE.Vector3(p.s, p.s, p.s));
-      im.setMatrixAt(i, m);
-      core.setMatrixAt(i, m);
-    });
-    for (const x of [im, core]) {
-      x.castShadow = true;
-      x.receiveShadow = false;
-      x.computeBoundingSphere();
-      group.add(x);
+    for (const area of byArea(list)) {
+      const im = new THREE.InstancedMesh(geo, mat, area.length);
+      const core = new THREE.InstancedMesh(coreGeo, coreMat, area.length);
+      area.forEach((p, i) => {
+        m.compose(new THREE.Vector3(p.x, p.y - 0.1, p.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), p.rot), new THREE.Vector3(p.s, p.s, p.s));
+        im.setMatrixAt(i, m);
+        core.setMatrixAt(i, m);
+      });
+      for (const x of [im, core]) {
+        x.castShadow = true;
+        x.receiveShadow = false;
+        x.computeBoundingSphere();
+        group.add(x);
+      }
     }
   });
 
@@ -410,24 +440,28 @@ export function buildBushesAndRocks(terrain: Terrain, track: Track, world: RAPIE
     rocks.push({ x, y: h, z, s: 0.5 + rnd() * rnd() * 1.8, rot: rnd() * 6.28, kind: 0 });
   }
   const rockMat = new ToonMaterial();
-  rockMat.colorNode = mix(color(0xe9d6c6), color(0xcdb3a8), (hash(instanceIndex) as N)).mul(
-    (mx_noise_float((positionWorld as N).mul(1.7)) as N).mul(0.06).add(1),
-  ) as N;
-  const rim = new THREE.InstancedMesh(rockGeo, rockMat, rocks.length);
+  rockMat.colorNode = mix(color(0xe9d6c6), color(0xcdb3a8), (hash(instanceIndex) as N)).mul(cornerNoise(1.7).mul(0.06).add(1)) as N;
   const m = new THREE.Matrix4();
-  rocks.forEach((p, i) => {
-    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rnd() * 0.4, p.rot, rnd() * 0.4));
-    m.compose(new THREE.Vector3(p.x, p.y + 0.15 * p.s, p.z), q, new THREE.Vector3(p.s, p.s, p.s));
-    rim.setMatrixAt(i, m);
-    if (p.s > 0.7) {
-      const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(p.x, p.y + 0.15 * p.s, p.z));
-      world.createCollider(RAPIER.ColliderDesc.ball(p.s * 0.9).setFriction(0.6).setCollisionGroups(groups(GROUP.prop, 0xffff)), body);
-    }
-  });
-  rim.castShadow = true;
-  rim.receiveShadow = true;
-  rim.computeBoundingSphere();
-  group.add(rim);
+  // the tilts are drawn in placement order, before splitting into areas, so the stones stay as they were
+  const tilts = rocks.map(() => [rnd() * 0.4, rnd() * 0.4]);
+  rocks.forEach((p, i) => ((p as Placed & { tilt: number[] }).tilt = tilts[i]));
+  for (const area of byArea(rocks)) {
+    const rim = new THREE.InstancedMesh(rockGeo, rockMat, area.length);
+    area.forEach((p, i) => {
+      const [tx, tz] = (p as Placed & { tilt: number[] }).tilt;
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(tx, p.rot, tz));
+      m.compose(new THREE.Vector3(p.x, p.y + 0.15 * p.s, p.z), q, new THREE.Vector3(p.s, p.s, p.s));
+      rim.setMatrixAt(i, m);
+      if (p.s > 0.7) {
+        const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(p.x, p.y + 0.15 * p.s, p.z));
+        world.createCollider(RAPIER.ColliderDesc.ball(p.s * 0.9).setFriction(0.6).setCollisionGroups(groups(GROUP.prop, 0xffff)), body);
+      }
+    });
+    rim.castShadow = true;
+    rim.receiveShadow = true;
+    rim.computeBoundingSphere();
+    group.add(rim);
+  }
   void attribute;
   return group;
 }

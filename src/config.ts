@@ -13,9 +13,10 @@ export interface Quality {
   msaa: boolean;
   /** Side of the sun's shadow map in pixels. */
   shadowMap: number;
-  /** Grass blades drawn around the camera. */
+  /** How thick the grass grows up close: this many blades over a square of `grassSize` metres. Tiles out of view
+   * are skipped and further tiles are thinner, so far fewer are drawn. */
   grassBlades: number;
-  /** Side of the square of grass that follows the camera, in metres. */
+  /** Side of the square of grass tiles that follows the camera, in metres. */
   grassSize: number;
   /** Flowers drawn around the camera. */
   flowers: number;

@@ -42,6 +42,34 @@ function profile(points: [number, number][], width: number, bevel: number, curve
   return geo;
 }
 
+/** Several parts as one: each placed by its position, then joined into a single shape (one draw instead of
+ * several). With `tints`, each part also carries its own colour. */
+function joined(parts: { geo: THREE.BufferGeometry; at?: [number, number, number]; tint?: number }[]) {
+  const pos: number[] = [],
+    nrm: number[] = [],
+    col: number[] = [];
+  const c = new THREE.Color();
+  for (const part of parts) {
+    const g = (part.geo.index ? part.geo.toNonIndexed() : part.geo.clone()) as THREE.BufferGeometry;
+    if (part.at) g.translate(...part.at);
+    const p = g.getAttribute('position'),
+      n = g.getAttribute('normal');
+    c.set(part.tint ?? 0xffffff);
+    for (let i = 0; i < p.count; i++) {
+      pos.push(p.getX(i), p.getY(i), p.getZ(i));
+      nrm.push(n.getX(i), n.getY(i), n.getZ(i));
+      col.push(c.r, c.g, c.b);
+    }
+    g.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  if (parts.some((p) => p.tint !== undefined)) out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  out.computeBoundingSphere();
+  return out;
+}
+
 function roundedPoints(pts: [number, number][], r: number, seg = 4): [number, number][] {
   // round every corner of a closed polygon a little
   const out: [number, number][] = [];
@@ -87,9 +115,11 @@ export class CarView {
     const tail = new ToonMaterial({ color: new THREE.Color(0xff2a1c) });
     tail.emissiveNode = color(0xff2a1c).mul(this.tailGlow) as N;
 
-    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D = this.body) => {
+    // parts that share a material are joined into one shape, so a car is ten draws instead of twenty-two; the
+    // lamps and the roof bar are too small to cast a shadow worth drawing
+    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D = this.body, shadow = true) => {
       const m = new THREE.Mesh(geo, mat);
-      m.castShadow = true;
+      m.castShadow = shadow;
       m.receiveShadow = true;
       parent.add(m);
       return m;
@@ -110,7 +140,6 @@ export class CarView {
       ],
       0.18,
     );
-    add(profile(lower, 1.84, 0.14), paint);
     // cabin glass and roof
     const cab = roundedPoints(
       [
@@ -121,7 +150,6 @@ export class CarView {
       ],
       0.14,
     );
-    add(profile(cab, 1.58, 0.1), glass);
     const roof = roundedPoints(
       [
         [0.18, 0.9],
@@ -132,21 +160,21 @@ export class CarView {
       0.05,
       2,
     );
-    add(profile(roof, 1.6, 0.06), paint);
+    add(joined([{ geo: profile(lower, 1.84, 0.14) }, { geo: profile(roof, 1.6, 0.06) }]), paint);
+    add(profile(cab, 1.58, 0.1), glass);
     // bumpers
     const bumper = new THREE.BoxGeometry(1.86, 0.2, 0.22);
-    add(bumper, dark).position.set(0, -0.3, 2.1);
-    add(bumper, dark).position.set(0, -0.3, -2.1);
+    add(joined([{ geo: bumper, at: [0, -0.3, 2.1] }, { geo: bumper, at: [0, -0.3, -2.1] }]), dark);
     // lamps
     const head = new THREE.BoxGeometry(0.34, 0.14, 0.1);
-    for (const sx of [-0.6, 0.6]) {
-      add(head, lamp).position.set(sx, 0.05, 2.12);
-      add(new THREE.BoxGeometry(0.32, 0.12, 0.08), tail).position.set(sx, 0.12, -2.11);
-    }
+    const tailBox = new THREE.BoxGeometry(0.32, 0.12, 0.08);
+    add(joined([-0.6, 0.6].map((sx) => ({ geo: head, at: [sx, 0.05, 2.12] as [number, number, number] }))), lamp, this.body, false);
+    add(joined([-0.6, 0.6].map((sx) => ({ geo: tailBox, at: [sx, 0.12, -2.11] as [number, number, number] }))), tail, this.body, false);
     // a little roof light bar for character
-    add(new THREE.BoxGeometry(0.9, 0.08, 0.16), chrome).position.set(0, 1.07, -0.25);
+    add(new THREE.BoxGeometry(0.9, 0.08, 0.16), chrome, this.body, false).position.set(0, 1.07, -0.25);
 
-    // wheels: a rounded tyre around a pale rim
+    // wheels: a rounded tyre around a pale rim, with a bar across the hub so you can see the wheel turn; one shape
+    // with its colours in it
     const tyreGeo = new THREE.LatheGeometry(
       [
         new THREE.Vector2(0.23, -0.17),
@@ -162,7 +190,12 @@ export class CarView {
     const rimGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.3, 14);
     rimGeo.rotateZ(Math.PI / 2);
     const hubGeo = new THREE.BoxGeometry(0.32, 0.1, 0.36);
-    const tyreMat = toon(0x2e2838);
+    const wheelGeo = joined([
+      { geo: tyreGeo, tint: 0x2e2838 },
+      { geo: rimGeo, tint: 0xe8e2dc },
+      { geo: hubGeo, tint: 0x2a2433 },
+    ]);
+    const wheelMat = new ToonMaterial({ vertexColors: true });
     for (const w of [
       [-spec.wheelX, spec.wheelFront],
       [spec.wheelX, spec.wheelFront],
@@ -172,9 +205,7 @@ export class CarView {
       const g = new THREE.Group();
       g.position.set(w[0], spec.attachY - spec.rest * 0.6, w[1]);
       const spin = new THREE.Group();
-      add(tyreGeo, tyreMat, spin);
-      add(rimGeo, chrome, spin);
-      add(hubGeo, dark, spin); // a bar across the hub so you can see the wheel turn
+      add(wheelGeo, wheelMat, spin);
       g.add(spin);
       this.body.add(g);
       this.wheels.push(g);

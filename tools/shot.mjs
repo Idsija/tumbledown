@@ -11,7 +11,7 @@ const page = await browser.newPage({ viewport: { width: +w, height: +h } });
 const logs = [];
 page.on('console', (m) => logs.push(`[${m.type()}] ${m.text()}`));
 page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
-await page.goto(`http://localhost:5173/?${query}`);
+await page.goto(`http://localhost:${process.env.PORT ?? 5173}/?${query}`);
 await page.waitForFunction(() => window.__ready === true, null, { timeout: 120000 }).catch(() => {});
 const steps = JSON.parse(drive);
 if (process.env.TOP) await page.evaluate(() => window.__game.topView(true));
