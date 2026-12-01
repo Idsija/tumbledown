@@ -68,9 +68,11 @@ async function boot() {
       const slide = Math.max(wh.slip, rear && c.handbrake && sp > 3 ? 0.8 : 0);
       marks.add(key, wh.px, wh.py, wh.pz, v.x, v.z, slide > 0.22 ? Math.min(1, slide * 1.2) * (onRoad ? 1 : 0.6) : 0);
       // a rally road throws up a trail of dust behind the rear wheels, more when sliding
-      const rate = (rear ? Math.max(0, (sp - 7) / 26) * 0.32 : 0) + slide * (rear ? 0.55 : 0.25);
-      if (Math.random() < rate * (onRoad ? 1 : 0.45)) {
-        dust.emit(wh.px, wh.py + 0.2, wh.pz, -v.x * 0.15, 0.6, -v.z * 0.15, onRoad ? 0.38 + slide * 0.35 : 0.22, onRoad ? 1.4 : 0.7, onRoad ? 0 : 1);
+      const rate = ((rear ? Math.max(0, (sp - 7) / 26) * 0.32 : 0) + slide * (rear ? 0.55 : 0.25)) * 2.2;
+      let r = rate * (onRoad ? 1 : 0.45);
+      while (Math.random() < r) {
+        dust.emit(wh.px, wh.py + 0.2, wh.pz, -v.x * 0.15, 0.6, -v.z * 0.15, onRoad ? 0.55 + slide * 0.5 : 0.3, onRoad ? 1.6 : 0.7, onRoad ? 0 : 1);
+        r -= 1;
       }
     });
     // a hard landing kicks up a ring of dust
@@ -78,7 +80,7 @@ async function boot() {
       const t = c.body.translation();
       for (let i = 0; i < 10; i++) {
         const a = (i / 10) * Math.PI * 2;
-        dust.emit(t.x + Math.cos(a) * 1.6, t.y - 0.4, t.z + Math.sin(a) * 1.6, Math.cos(a) * 4, 0.8, Math.sin(a) * 4, 0.6, 1.1, 0);
+        dust.emit(t.x + Math.cos(a) * 1.6, t.y - 0.4, t.z + Math.sin(a) * 1.6, Math.cos(a) * 4, 0.8, Math.sin(a) * 4, 0.8, 1.2, 0);
       }
     }
   };

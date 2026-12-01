@@ -2,7 +2,7 @@
 // slides. Both are pools reused round and round, drawn in one batch each.
 
 import * as THREE from 'three/webgpu';
-import { attribute, color, mix, instanceIndex, hash } from 'three/tsl';
+import { attribute, instancedDynamicBufferAttribute, color, mix, instanceIndex, hash, mx_noise_float, positionLocal, smoothstep, normalLocal } from 'three/tsl';
 import { ToonMaterial } from '../render/lighting';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -32,15 +32,19 @@ export class Dust {
 
   constructor(private max = 360) {
     const geo = new THREE.IcosahedronGeometry(1, 1);
-    // per puff: what it is (0 dust, 1 grass) and how much of it is left (fades out at the end of its life)
+    // per puff: what it is (0 dust, 1 grass) and how much of it is left. As it fades it breaks up into fluffy bits
+    // (a cut-out by noise) rather than turning see-through, so it stays a soft opaque puff and needs no sorting.
     this.kinds = new THREE.InstancedBufferAttribute(new Float32Array(max * 2), 2);
     this.kinds.setUsage(THREE.DynamicDrawUsage);
-    geo.setAttribute('kind', this.kinds);
-    const mat = new ToonMaterial({ transparent: true, depthWrite: false });
-    const k = attribute('kind', 'vec2') as N;
-    const tone = (hash(instanceIndex) as N).mul(0.1).add(0.95);
-    mat.colorNode = mix(color(0xf6e2c0), color(0x9cc45a), k.x).mul(tone) as N;
-    mat.opacityNode = k.y;
+    const mat = new ToonMaterial({ alphaTest: 0.5 });
+    const k = instancedDynamicBufferAttribute(this.kinds, 'vec2') as N;
+    const seed = (hash(instanceIndex) as N).mul(37);
+    const tone = (hash(instanceIndex.add(3)) as N).mul(0.08).add(0.96);
+    // pale on top, as if lit through
+    const top = smoothstep(-0.2, 0.9, (normalLocal as N).y).mul(0.25);
+    mat.colorNode = mix(color(0xeed3a8), color(0x9cc45a), k.x).mul(tone).add(top.mul(0.12)) as N;
+    const n = smoothstep(-0.55, 0.55, mx_noise_float((positionLocal as N).mul(2.3).add(seed)) as N);
+    mat.opacityNode = k.y.sub(n).add(0.5);
     this.mesh = new THREE.InstancedMesh(geo, mat, max);
     this.mesh.frustumCulled = false;
     this.mesh.castShadow = false;
@@ -77,10 +81,10 @@ export class Dust {
       p.y += p.vy * dt;
       p.z += p.vz * dt;
       const t = p.age / p.life;
-      // swells quickly, then thins and fades as it spreads
-      const s = p.size * (0.35 + 0.65 * Math.sqrt(Math.min(1, t * 2.5))) * (1 + t * 0.6);
-      const a = 0.9 * (1 - t) * (1 - t);
-      if (a <= 0.01) continue;
+      // swells quickly, then breaks up as it spreads
+      const s = p.size * (0.45 + 0.55 * Math.sqrt(Math.min(1, t * 2.5))) * (1 + t * 1.3);
+      const a = 1.05 - Math.pow(t, 0.8) * 1.1;
+      if (a <= 0.02) continue;
       this.q.set(0, Math.sin(p.age), 0, Math.cos(p.age));
       this.m.compose(new THREE.Vector3(p.x, p.y, p.z), this.q, new THREE.Vector3(s, s * 0.8, s));
       this.mesh.setMatrixAt(n, this.m);
@@ -143,7 +147,13 @@ export class SkidMarks {
       this.last[id] = { x, y, z, lx, lz };
       return;
     }
-    if ((prev.x - x) ** 2 + (prev.z - z) ** 2 < 0.35 * 0.35) return;
+    const gap = (prev.x - x) ** 2 + (prev.z - z) ** 2;
+    if (gap < 0.35 * 0.35) return;
+    // a jump (the car was put back on the road): start a fresh mark rather than draw a streak across the land
+    if (gap > 3 * 3) {
+      this.last[id] = { x, y, z, lx, lz };
+      return;
+    }
     const q = this.next;
     this.next = (this.next + 1) % this.quads;
     const o = q * 12;

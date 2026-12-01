@@ -234,9 +234,9 @@ export function buildTrees(placed: Placed[], world: RAPIER.World) {
       }
       crownGeo = mergeGeos(parts);
     } else {
-      crownGeo = crownGeometry(QUALITY.crownCards, kind.rx, kind.ry, QUALITY.crownCards > 80 ? 1.15 : 1.45);
+      crownGeo = crownGeometry(QUALITY.crownCards, kind.rx, kind.ry, QUALITY.crownCards > 80 ? 1.45 : 1.6);
       crownGeo.translate(0, kind.trunkH + kind.ry * 0.85, 0);
-      coreGeo = coreGeometry(kind.rx * 0.62, kind.ry * 0.62);
+      coreGeo = coreGeometry(kind.rx * 0.5, kind.ry * 0.5);
       coreGeo.translate(0, kind.trunkH + kind.ry * 0.85, 0);
     }
     const crownMat = (leafy: boolean) => {
@@ -245,7 +245,7 @@ export function buildTrees(placed: Placed[], world: RAPIER.World) {
       const facing = smoothstep(-0.3, 0.85, (normalWorld as N).dot(sunDir));
       const blotch = (mx_noise_float((positionWorld as N).mul(0.5)) as N).mul(0.15);
       // the core sits a touch darker, as the inside of a crown would
-      mat.colorNode = mix(color(kind.a), color(kind.b), facing.add(blotch).clamp()).mul(tint).mul(leafy ? 1 : 0.9) as N;
+      mat.colorNode = mix(color(kind.a), color(kind.b), facing.add(blotch).clamp()).mul(tint).mul(leafy ? 1 : 0.74) as N;
       if (leafy) mat.opacityNode = texture(leaf, uv()).r as N;
       // the crown sways with the wind, more at the top
       const ph = (hash(instanceIndex.add(7)) as N).mul(6.28);
@@ -362,10 +362,10 @@ export function buildBushesAndRocks(terrain: Terrain, track: Track, world: RAPIE
     mat.opacityNode = texture(leaf, uv()).r as N;
     const im = new THREE.InstancedMesh(geo, mat, list.length);
     // a solid heart, as the tree crowns have
-    const coreGeo = coreGeometry(1.2, 0.8);
+    const coreGeo = coreGeometry(1.05, 0.72);
     coreGeo.translate(0, 0.9, 0);
     const coreMat = new ToonMaterial();
-    coreMat.colorNode = mix(color(bk.a), color(bk.b), facing).mul((hash(instanceIndex) as N).mul(0.2).add(0.9)).mul(0.9) as N;
+    coreMat.colorNode = mix(color(bk.a), color(bk.b), facing).mul((hash(instanceIndex) as N).mul(0.2).add(0.9)).mul(0.74) as N;
     const core = new THREE.InstancedMesh(coreGeo, coreMat, list.length);
     const m = new THREE.Matrix4();
     list.forEach((p, i) => {

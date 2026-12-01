@@ -32,10 +32,11 @@ export function courseLayout(track: Track, terrain: Terrain): Layout {
   };
   const clearings: Clearing[] = [];
 
-  // the windmill stands on the plateau inside the loop, just off the ledge road, sails facing the way cars come
-  const wx = -26,
-    wz = -47;
-  const windmill = { x: wx, y: terrain.heightAt(wx, wz) - 0.3, z: wz, facing: Math.PI / 2 };
+  // the windmill stands in the meadow inside the first straight, where cars head away from the sun and see its lit
+  // side, sails turned toward the start
+  const wx = 14,
+    wz = 46;
+  const windmill = { x: wx, y: terrain.heightAt(wx, wz) - 0.3, z: wz, facing: -Math.PI / 2 };
   clearings.push({ x: wx, z: wz, r: 9 });
 
   // fences on the outside of the long right-hander, the drop off the plateau, and the second half of the wiggle

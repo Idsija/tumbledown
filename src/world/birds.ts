@@ -2,7 +2,7 @@
 // close, flapping, then circle off and settle somewhere quieter.
 
 import * as THREE from 'three/webgpu';
-import { attribute, positionLocal, sin, time, abs, vec3, color, mix, float } from 'three/tsl';
+import { smoothstep, uniformArray, instanceIndex, positionLocal, sin, time, abs, vec3, color, mix, float, clamp } from 'three/tsl';
 import { ToonMaterial } from '../render/lighting';
 import type { Terrain } from './terrain';
 
@@ -29,7 +29,7 @@ interface Bird {
 export class Birds {
   readonly mesh: THREE.InstancedMesh;
   private birds: Bird[] = [];
-  private flap: THREE.InstancedBufferAttribute;
+  private flap: THREE.Vector2[];
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
   private e = new THREE.Euler();
@@ -39,28 +39,28 @@ export class Birds {
     private spots: { x: number; z: number }[],
     perFlock = 7,
   ) {
-    // body, head and two wings; `wing` is 0 on the body and grows toward the wing tips
+    // body, head and two wings
     const P = [
       // body (a little diamond, nose +z)
       0, 0, 0.28, 0.09, 0, 0, 0, 0.08, 0, -0.09, 0, 0, 0, 0, -0.3, 0, 0.06, -0.05,
       // wings
       0.05, 0.03, 0.06, 0.55, 0.03, -0.05, 0.05, 0.03, -0.1, -0.05, 0.03, 0.06, -0.55, 0.03, -0.05, -0.05, 0.03, -0.1,
     ];
-    const W = [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0];
     const idx = [0, 1, 2, 0, 2, 3, 1, 4, 2, 3, 2, 4, 2, 4, 5, 6, 7, 8, 9, 11, 10];
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
-    geo.setAttribute('wing', new THREE.Float32BufferAttribute(W, 1));
     geo.setIndex(idx);
     geo.computeVertexNormals();
     const count = spots.length * perFlock;
-    this.flap = new THREE.InstancedBufferAttribute(new Float32Array(count * 2), 2);
-    geo.setAttribute('flap', this.flap);
+    // per bird: how hard it flaps (0..1) and its own phase, in a small uniform array read by instance
+    this.flap = Array.from({ length: count }, () => new THREE.Vector2());
     const mat = new ToonMaterial({ side: THREE.DoubleSide });
-    const f = attribute('flap', 'vec2') as N;
-    const wing = attribute('wing', 'float') as N;
-    const beat = sin(time.mul(22).add(f.y)).mul(f.x);
+    const f = (uniformArray(this.flap, 'vec2') as N).element(instanceIndex);
     const p = positionLocal as N;
+    // how much of a wing a point is, from how far out it sits (a custom vertex attribute on an instanced mesh got
+    // mixed up with the instance data on the WebGL path and threw wing tips across the sky)
+    const wing = smoothstep(0.1, 0.5, abs(p.x));
+    const beat = sin(time.mul(22).add(f.y)).mul(clamp(f.x, 0, 1));
     mat.positionNode = vec3(p.x, p.y.add(beat.mul(abs(p.x)).mul(1.1).mul(wing)), p.z);
     mat.colorNode = mix(color(0xfdf6ee), color(0x8d8aa6), wing.mul(0.4).add(float(0))) as N;
     this.mesh = new THREE.InstancedMesh(geo, mat, count);
@@ -148,7 +148,7 @@ export class Birds {
         b.y = ground + 0.05 + Math.sin((b.hop / 0.25) * Math.PI) * 0.18 + 0.5; // standing on the grass tops
       }
       const flapAmt = b.flying ? (b.vy > 0.5 || b.t < 1.5 ? 1 : 0.35) : 0;
-      this.flap.setXY(i, flapAmt, b.phase);
+      this.flap[i].set(flapAmt, b.phase);
       const pitch = b.flying ? -Math.atan2(b.vy, Math.hypot(b.vx, b.vz)) * 0.6 : Math.sin(b.t * 9) * 0.3;
       this.e.set(pitch, b.heading, 0, 'YXZ');
       this.q.setFromEuler(this.e);
@@ -157,6 +157,5 @@ export class Birds {
       this.mesh.setMatrixAt(i, this.m);
     });
     this.mesh.instanceMatrix.needsUpdate = true;
-    this.flap.needsUpdate = true;
   }
 }

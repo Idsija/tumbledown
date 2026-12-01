@@ -16,7 +16,7 @@ export class Windmill {
   private sails = new THREE.Group();
   constructor(x: number, y: number, z: number, facing: number, world: RAPIER.World) {
     const wall = toon(0xf4ead8);
-    const cap = toon(0x6b4a5c);
+    const cap = toon(0xc8684e);
     const wood = toon(0x8a5d45);
     const sailMat = toon(0xfff6e8);
     const add = (g: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D = this.root) => {

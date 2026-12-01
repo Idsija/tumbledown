@@ -31,7 +31,7 @@ const QUALITIES: Record<QualityName, Quality> = {
     grassBlades: 220_000,
     grassSize: 110,
     flowers: 9000,
-    crownCards: 110,
+    crownCards: 120,
     tiltShift: true,
     bloom: true,
   },
