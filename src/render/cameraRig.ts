@@ -89,7 +89,23 @@ export class CameraRig {
     this.target.y += (y - this.target.y) * (1 - Math.exp(-2.5 * dt));
     const wantDist = (CAM.dist + (CAM.distFast - CAM.dist) * Math.min(1, speed / 32)) * this.zoom;
     this.dist += (wantDist - this.dist) * (1 - Math.exp(-1.2 * dt));
+    this.place(dt);
+  }
 
+  /** where the camera stands, as numbers another player's game can copy: framed point, turn and distance */
+  state() {
+    return [this.target.x, this.target.y, this.target.z, this.yaw, this.dist];
+  }
+
+  /** Stand where another game's camera stands (online, the host's), with this game's own shake. */
+  show(dt: number, s: number[]) {
+    this.target.set(s[0], s[1], s[2]);
+    this.yaw = s[3];
+    this.dist = s[4];
+    this.place(dt);
+  }
+
+  private place(dt: number) {
     const tilt = CAM.tilt * DEG;
     const h = this.dist * Math.sin(tilt),
       back = this.dist * Math.cos(tilt);

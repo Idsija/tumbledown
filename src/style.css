@@ -69,3 +69,18 @@ body.menu-open #help, body.menu-open #touch { display: none; }
 body.touch .held { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 8px); left: 42%; }
 .game-hud.menu-open .held { display: none; }
 #touch .fire { right: 124px; bottom: 104px; width: 70px; height: 70px; background: rgba(255,122,61,.45); border-color: rgba(255,200,160,.85); }
+.menu-card button.go.online { background: #9fd0ff; }
+.menu-card button.go.small { font-size: 15px; padding: 9px 18px; }
+.menu-card button.back { font: inherit; font-weight: 800; font-size: 14px; margin-top: 14px; padding: 6px 14px; border-radius: 999px; border: 2px solid rgba(255,243,220,.6); background: transparent; color: var(--cream); cursor: pointer; }
+.lobby { background: linear-gradient(to top, rgba(43,35,64,.7), rgba(43,35,64,.15) 75%); }
+.lobby .menu-card h1 { font-size: clamp(34px, 7vw, 52px); }
+.join-row, .link-row { display: flex; gap: 8px; justify-content: center; align-items: center; margin: 6px 0 4px; flex-wrap: wrap; }
+.lobby input.code, .lobby input.link { font: inherit; font-weight: 800; font-size: 16px; padding: 9px 14px; border-radius: 12px; border: 0; background: rgba(255,243,220,.95); color: var(--ink); text-shadow: none; min-width: 0; }
+.lobby input.code { width: 7.5em; text-transform: uppercase; letter-spacing: .18em; text-align: center; }
+.lobby input.link { width: min(320px, 70vw); font-size: 14px; }
+.seats { display: grid; gap: 6px; margin: 14px auto 6px; max-width: 340px; text-align: left; }
+.seat { display: flex; align-items: center; gap: 10px; padding: 7px 12px; border-radius: 12px; background: rgba(43,35,64,.42); font-weight: 800; }
+.seat.you { background: rgba(43,35,64,.62); box-shadow: inset 0 0 0 2px var(--c); }
+.seat .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--c); box-shadow: inset 0 -2px 0 rgba(0,0,0,.2); flex: none; }
+.seat .nm { flex: 1; }
+.seat .who { font-size: 13px; opacity: .9; }

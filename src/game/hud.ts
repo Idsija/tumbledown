@@ -23,11 +23,14 @@ export class Hud {
   readonly qualityBtn: HTMLButtonElement;
   readonly fpsEl: HTMLElement;
   private lastBanner = '';
+  /** the line under the winner's name when a match is over */
+  rematchHint = 'Press Enter or tap for a rematch';
 
   constructor(
     match: Match,
     onStart: (humans: number) => void,
     onQuality: () => void,
+    onOnline: () => void,
   ) {
     this.root = el('div', 'game-hud', document.body);
     this.board = el('div', 'board', this.root);
@@ -54,8 +57,10 @@ export class Hud {
     const row = el('div', 'menu-row', card);
     const b1 = el('button', 'go', row, '1 player') as HTMLButtonElement;
     const b2 = el('button', 'go alt', row, '2 players') as HTMLButtonElement;
+    const b3 = el('button', 'go online', row, 'Online') as HTMLButtonElement;
     b1.onclick = () => onStart(1);
     b2.onclick = () => onStart(2);
+    b3.onclick = () => onOnline();
     el('p', 'rule', card, 'Drive through the orange crates for a weapon. Out of the round? Drop bombs on the ones still in.');
     el('p', 'keys', card, 'Player 1: W A S D, Space to drift, E to fire.  Player 2: arrow keys, Enter to drift, / to fire.  One player can use either.  Gamepads work too.');
     el('p', 'keys touch-only', card, 'On a phone: drag on the left to steer, buttons on the right.');
@@ -154,7 +159,7 @@ export class Hud {
     } else if (match.state === 'matchOver') {
       const w = match.matchWinner!;
       big = `${w.name} wins!`;
-      small = match.humans > 0 ? 'Press Enter or tap for a rematch' : '';
+      small = match.humans > 0 ? this.rematchHint : '';
     }
     const key = big + '|' + small;
     if (key !== this.lastBanner) {

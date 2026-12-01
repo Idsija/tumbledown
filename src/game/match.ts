@@ -82,6 +82,9 @@ export class Match {
   roundWinner: Racer | null = null;
   matchWinner: Racer | null = null;
   humans = 0;
+  /** online, every player's picture is judged as if it were this wide (width / height), whatever their screen */
+  ruleAspect = 0;
+  private ruleCam = new THREE.PerspectiveCamera();
   /** how far the camera has closed in, 0..1, when a round drags on */
   squeeze = 0;
   private outCount = 0;
@@ -116,11 +119,12 @@ export class Match {
     return this.racers.filter((r) => r.alive);
   }
 
-  /** Start a new match with this many people playing (0 lets the computer drive all four, as a demo). */
-  start(humans: number) {
-    this.humans = humans;
+  /** Start a new match with this many people playing (0 lets the computer drive all four, as a demo). Online,
+   * `seats` says which cars people drive (the rest are the computer's). */
+  start(humans: number, seats?: number[]) {
+    this.humans = seats ? seats.length : humans;
     this.racers.forEach((r, i) => {
-      r.human = i < humans ? i : -1;
+      r.human = seats ? (seats.includes(i) ? i : -1) : i < humans ? i : -1;
       r.points = 0;
       r.pace = r.human >= 0 ? 1 : 0.92 + Math.random() * 0.07;
     });
@@ -244,6 +248,12 @@ export class Match {
       this.events.go?.();
     }
     if (this.state === 'race') {
+      if (this.ruleAspect) {
+        this.ruleCam.copy(camera);
+        this.ruleCam.aspect = this.ruleAspect;
+        this.ruleCam.updateProjectionMatrix();
+        camera = this.ruleCam;
+      }
       this.squeeze = Math.min(1, Math.max(0, (this.t - RULES.squeezeAfter) / RULES.squeezeFor));
       for (const r of this.racers) {
         if (!r.alive) continue;
