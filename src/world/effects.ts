@@ -2,7 +2,7 @@
 // slides. Both are pools reused round and round, drawn in one batch each.
 
 import * as THREE from 'three/webgpu';
-import { attribute, color, mix, float, smoothstep, instanceIndex, hash } from 'three/tsl';
+import { attribute, color, mix, instanceIndex, hash } from 'three/tsl';
 import { ToonMaterial } from '../render/lighting';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -32,20 +32,21 @@ export class Dust {
 
   constructor(private max = 360) {
     const geo = new THREE.IcosahedronGeometry(1, 1);
-    this.kinds = new THREE.InstancedBufferAttribute(new Float32Array(max), 1);
+    // per puff: what it is (0 dust, 1 grass) and how much of it is left (fades out at the end of its life)
+    this.kinds = new THREE.InstancedBufferAttribute(new Float32Array(max * 2), 2);
+    this.kinds.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('kind', this.kinds);
-    const mat = new ToonMaterial();
-    const k = attribute('kind', 'float') as N;
-    const tone = (hash(instanceIndex) as N).mul(0.12).add(0.94);
-    mat.colorNode = mix(color(0xf0d2a4), color(0x8fb850), k).mul(tone) as N;
+    const mat = new ToonMaterial({ transparent: true, depthWrite: false });
+    const k = attribute('kind', 'vec2') as N;
+    const tone = (hash(instanceIndex) as N).mul(0.1).add(0.95);
+    mat.colorNode = mix(color(0xf6e2c0), color(0x9cc45a), k.x).mul(tone) as N;
+    mat.opacityNode = k.y;
     this.mesh = new THREE.InstancedMesh(geo, mat, max);
     this.mesh.frustumCulled = false;
     this.mesh.castShadow = false;
     this.mesh.receiveShadow = true;
     this.mesh.count = 0;
     for (let i = 0; i < max; i++) this.puffs.push({ x: 0, y: -999, z: 0, vx: 0, vy: 0, vz: 0, age: 1, life: 1, size: 0, kind: 0 });
-    void float;
-    void smoothstep;
   }
 
   emit(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, life: number, kind = 0) {
@@ -76,13 +77,14 @@ export class Dust {
       p.y += p.vy * dt;
       p.z += p.vz * dt;
       const t = p.age / p.life;
-      // swells quickly, then shrinks away
-      const s = p.size * Math.sin(Math.min(1, t * 1.15) * Math.PI) * (0.6 + t * 0.8);
-      if (s <= 0.001) continue;
+      // swells quickly, then thins and fades as it spreads
+      const s = p.size * (0.35 + 0.65 * Math.sqrt(Math.min(1, t * 2.5))) * (1 + t * 0.6);
+      const a = 0.9 * (1 - t) * (1 - t);
+      if (a <= 0.01) continue;
       this.q.set(0, Math.sin(p.age), 0, Math.cos(p.age));
       this.m.compose(new THREE.Vector3(p.x, p.y, p.z), this.q, new THREE.Vector3(s, s * 0.8, s));
       this.mesh.setMatrixAt(n, this.m);
-      this.kinds.setX(n, p.kind);
+      this.kinds.setXY(n, p.kind, a);
       n++;
     }
     this.mesh.count = n;

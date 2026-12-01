@@ -10,6 +10,10 @@ import { buildGround, buildWater, makeFieldTexture } from './world/ground';
 import { buildGrass, buildFlowers, Trail } from './world/grass';
 import { placeTrees, buildTrees, buildBushesAndRocks } from './world/scenery';
 import { Dust, SkidMarks } from './world/effects';
+import { Windmill, buildFences, HayBales } from './world/props';
+import { Birds } from './world/birds';
+import { courseLayout } from './world/layout';
+import { startAudio, toggleMute, updateAudio, thump } from './audio';
 import type { Car as CarT } from './car/car';
 import { Car, DEFAULT_CAR } from './car/car';
 import { CarView, LIVERIES } from './car/carModel';
@@ -33,8 +37,17 @@ async function boot() {
   const grassCenter = new THREE.Vector2();
   view.scene.add(buildGrass(terrain, field, trail, grassCenter));
   view.scene.add(buildFlowers(terrain, field, trail, grassCenter));
-  view.scene.add(buildTrees(placeTrees(terrain, track), world));
-  view.scene.add(buildBushesAndRocks(terrain, track, world));
+  const layout = courseLayout(track, terrain);
+  view.scene.add(buildTrees(placeTrees(terrain, track, layout.clearings), world));
+  view.scene.add(buildBushesAndRocks(terrain, track, world, layout.clearings));
+  const W = layout.windmill;
+  const windmill = new Windmill(W.x, W.y, W.z, W.facing, world);
+  view.scene.add(windmill.root);
+  view.scene.add(buildFences(terrain, track, world, layout.fences));
+  const bales = new HayBales(layout.bales, world);
+  view.scene.add(bales.mesh);
+  const birds = new Birds(terrain, layout.birds);
+  view.scene.add(birds.mesh);
   const dust = new Dust();
   const marks = new SkidMarks();
   view.scene.add(dust.mesh, marks.mesh);
@@ -57,7 +70,7 @@ async function boot() {
       // a rally road throws up a trail of dust behind the rear wheels, more when sliding
       const rate = (rear ? Math.max(0, (sp - 7) / 26) * 0.32 : 0) + slide * (rear ? 0.55 : 0.25);
       if (Math.random() < rate * (onRoad ? 1 : 0.45)) {
-        dust.emit(wh.px, wh.py + 0.25, wh.pz, -v.x * 0.15, 0.6, -v.z * 0.15, onRoad ? 0.55 + slide * 0.5 : 0.35, onRoad ? 1.3 : 0.7, onRoad ? 0 : 1);
+        dust.emit(wh.px, wh.py + 0.2, wh.pz, -v.x * 0.15, 0.6, -v.z * 0.15, onRoad ? 0.38 + slide * 0.35 : 0.22, onRoad ? 1.4 : 0.7, onRoad ? 0 : 1);
       }
     });
     // a hard landing kicks up a ring of dust
@@ -65,10 +78,19 @@ async function boot() {
       const t = c.body.translation();
       for (let i = 0; i < 10; i++) {
         const a = (i / 10) * Math.PI * 2;
-        dust.emit(t.x + Math.cos(a) * 1.6, t.y - 0.4, t.z + Math.sin(a) * 1.6, Math.cos(a) * 4, 0.8, Math.sin(a) * 4, 0.9, 1.1, 0);
+        dust.emit(t.x + Math.cos(a) * 1.6, t.y - 0.4, t.z + Math.sin(a) * 1.6, Math.cos(a) * 4, 0.8, Math.sin(a) * 4, 0.6, 1.1, 0);
       }
     }
   };
+
+  // sound starts on the first key or touch, as browsers ask; M mutes
+  const wake = () => startAudio();
+  addEventListener('keydown', (e) => {
+    wake();
+    if (e.code === 'KeyM') toggleMute();
+  });
+  addEventListener('pointerdown', wake);
+  addEventListener('touchstart', wake, { passive: true });
 
   // the car on the start line
   const startPose = (i: number) => {
@@ -111,6 +133,7 @@ async function boot() {
       for (const wh of car.wheels) if (wh.grounded) trail.stamp(wh.px, wh.pz, 0.62, 1);
       tyreEffects(car, 0);
       dust.update(STEP);
+      bales.update();
     }
     const t = car.body.translation();
     rig.snap(t.x, t.y, t.z);
@@ -143,6 +166,7 @@ async function boot() {
       acc -= STEP;
       for (const wh of car.wheels) if (wh.grounded) trail.stamp(wh.px, wh.pz, 0.62, 1);
       tyreEffects(car, 0);
+      if (car.justLanded > 3.5) thump(Math.min(1, (car.justLanded - 2) / 10));
 
       // where are we on the road?
       const t = car.body.translation();
@@ -184,6 +208,14 @@ async function boot() {
     }
     car.landing = 0;
     grassCenter.set(rig.focus.x, rig.focus.z);
+    windmill.update(dt, 1);
+    bales.update();
+    const cp = carView.root.position;
+    birds.update(dt, [{ x: cp.x, z: cp.z, speed: car.speed }]);
+    let slip = 0;
+    for (const wh of car.wheels) if (wh.grounded) slip = Math.max(slip, wh.slip);
+    if (car.handbrake && car.speed > 4) slip = Math.max(slip, 0.6);
+    updateAudio(dt, car.speed, car.throttle, slip, car.grounded === 0);
     dust.update(dt);
     trail.update(dt);
     view.render();

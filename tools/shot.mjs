@@ -24,7 +24,7 @@ for (const s of steps) {
   }
 }
 await page.waitForTimeout(800);
-await page.screenshot({ path: out });
+await page.screenshot({ path: out, timeout: 90000 }).catch((e) => console.log("SHOT FAILED", e.message.split("\n")[0]));
 const state = await page.evaluate(() => { const g = window.__game; if (!g) return null; const t = g.car.body.translation(); return { x: t.x.toFixed(1), y: t.y.toFixed(1), z: t.z.toFixed(1), speed: g.car.speed.toFixed(1), grounded: g.car.grounded }; });
 console.log(JSON.stringify(state));
 console.log(logs.slice(0, 30).join('\n'));

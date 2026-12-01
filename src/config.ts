@@ -15,6 +15,8 @@ export interface Quality {
   grassSize: number;
   /** Flowers drawn around the camera. */
   flowers: number;
+  /** Leaf cards in each tree crown. */
+  crownCards: number;
   /** Tilt-shift blur at the top and bottom of the picture. */
   tiltShift: boolean;
   /** Soft glow around lights brighter than white. */
@@ -29,6 +31,7 @@ const QUALITIES: Record<QualityName, Quality> = {
     grassBlades: 220_000,
     grassSize: 110,
     flowers: 9000,
+    crownCards: 110,
     tiltShift: true,
     bloom: true,
   },
@@ -39,6 +42,7 @@ const QUALITIES: Record<QualityName, Quality> = {
     grassBlades: 60_000,
     grassSize: 80,
     flowers: 2500,
+    crownCards: 60,
     tiltShift: false,
     bloom: false,
   },

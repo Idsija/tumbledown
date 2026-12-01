@@ -3,7 +3,7 @@
 // shadows shape them); cliffs and cut banks keep their real slope and turn to the shade.
 
 import * as THREE from 'three/webgpu';
-import { texture, positionWorld, vec2, vec3, mix, smoothstep, abs, color, mx_noise_float, attribute, float, max, clamp, sin, uniform, time } from 'three/tsl';
+import { texture, positionWorld, vec2, vec3, mix, smoothstep, abs, color, mx_noise_float, mx_worley_noise_float, attribute, float, max, clamp, sin, uniform, time } from 'three/tsl';
 import { Terrain, TERRAIN_RES } from './terrain';
 import { ToonMaterial } from '../render/lighting';
 import { WATER_LEVEL } from '../track/course';
@@ -122,6 +122,19 @@ export function buildGround(t: Terrain, fieldTex: THREE.DataTexture) {
   const ruts = smoothstep(0.16, 0.0, abs(across.sub(0.46)).sub(n3.mul(0.03)));
   let road: N = mix(GROUND.road, GROUND.rut, ruts.mul(0.55).add(n2.mul(0.12)));
   road = mix(road, GROUND.earth, smoothstep(0.82, 1.0, across).mul(0.6));
+  // a ragged strip of grass down the crown of the road where wheels don't run, coming and going
+  const crown = smoothstep(0.13, 0.02, across.add(n3.mul(0.05))).mul(smoothstep(-0.15, 0.25, n1.add(n2.mul(0.3))));
+  road = mix(road, GROUND.meadow.mul(0.92), crown.mul(0.75));
+  // darker, damper patches, and loose gravel: pale stones with a shadowed lower edge, thicker away from the ruts
+  road = mix(road, GROUND.rut.mul(0.95), smoothstep(0.25, 0.55, n1.mul(0.7).add(n2.mul(0.5))).mul(0.35));
+  const gravel = smoothstep(-0.2, 0.4, (mx_noise_float(wp.xz.mul(0.22).add(9)) as N)).mul(float(1).sub(ruts.mul(0.8)));
+  const cellA = mx_worley_noise_float(wp.xz.mul(1.5)) as N;
+  const cellB = mx_worley_noise_float(wp.xz.mul(1.5).add(vec2(0.07, 0.09))) as N;
+  const some = smoothstep(-0.05, 0.25, n3);
+  const stone = smoothstep(0.18, 0.11, cellA).mul(gravel).mul(some);
+  const under = smoothstep(0.2, 0.12, cellB).sub(stone).clamp(0, 1).mul(gravel).mul(some);
+  road = mix(road, GROUND.rut.mul(0.8), under.mul(0.55));
+  road = mix(road, color(0xf6e4c4), stone.mul(0.85));
   road = road.mul(float(1).add(n3.mul(0.05)));
   const onRoad = float(1).sub(smoothstep(-0.18, 0.12, e.add(n2.mul(0.12))));
   c = mix(c, road, onRoad);

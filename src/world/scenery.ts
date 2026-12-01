@@ -9,6 +9,7 @@ import {
   hash, mx_noise_float, positionWorld,
 } from 'three/tsl';
 import { ToonMaterial } from '../render/lighting';
+import { QUALITY } from '../config';
 import type { Terrain } from './terrain';
 import type { Track } from '../track/track';
 import { WATER_LEVEL, fbm, lakeAmount } from '../track/course';
@@ -28,16 +29,16 @@ function leafTexture() {
   const g = c.getContext('2d')!;
   g.fillStyle = '#fff';
   // a rough round clump of overlapping leaf shapes
-  for (let i = 0; i < 22; i++) {
+  for (let i = 0; i < 34; i++) {
     const a = rnd() * Math.PI * 2,
-      r = Math.sqrt(rnd()) * 40;
+      r = Math.sqrt(rnd()) * 42;
     const x = 64 + Math.cos(a) * r,
       y = 64 + Math.sin(a) * r;
     g.save();
     g.translate(x, y);
     g.rotate(rnd() * Math.PI * 2);
     g.beginPath();
-    g.ellipse(0, 0, 9 + rnd() * 9, 5 + rnd() * 5, 0, 0, Math.PI * 2);
+    g.ellipse(0, 0, 7 + rnd() * 7, 4 + rnd() * 4, 0, 0, Math.PI * 2);
     g.fill();
     g.restore();
   }
@@ -103,6 +104,25 @@ function crownGeometry(cards: number, rx: number, ry: number, cardSize: number) 
   return g;
 }
 
+/** The solid heart of a crown: a lumpy egg a little smaller than the leaves, so the gaps between cards show more
+ * crown instead of the ground through it. */
+function coreGeometry(rx: number, ry: number) {
+  const g = new THREE.IcosahedronGeometry(1, 1);
+  const p = g.getAttribute('position'),
+    n = g.getAttribute('normal');
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i),
+      y = p.getY(i),
+      z = p.getZ(i);
+    const k = 0.88 + 0.12 * Math.sin(x * 4.1 + z * 2.3) * Math.cos(y * 3.7 - x * 1.3);
+    p.setXYZ(i, x * rx * k, y * ry * k, z * rx * k);
+    // light it as a smooth egg, not by its facets
+    const l = Math.hypot(x / rx, y / ry, z / rx);
+    n.setXYZ(i, x / rx / l, y / ry / l, z / rx / l);
+  }
+  return g;
+}
+
 interface Kind {
   name: string;
   /** shade-side and sun-side colours */
@@ -136,7 +156,10 @@ export interface Placed {
 
 /** Places trees where they belong: thick in the woods on the rise and along the far shore, scattered in the meadow,
  * never on or right beside the road, never in the water. */
-export function placeTrees(terrain: Terrain, track: Track): Placed[] {
+export type Clearing = { x: number; z: number; r: number };
+const inClearing = (cl: Clearing[], x: number, z: number) => cl.some((c) => (c.x - x) ** 2 + (c.z - z) ** 2 < c.r * c.r);
+
+export function placeTrees(terrain: Terrain, track: Track, clear: Clearing[] = []): Placed[] {
   seed = 4242;
   const out: Placed[] = [];
   // a coarse grid of cells to keep trunks apart quickly
@@ -154,7 +177,7 @@ export function placeTrees(terrain: Terrain, track: Track): Placed[] {
     const x = (rnd() * 2 - 1) * 190,
       z = (rnd() * 2 - 1) * 190;
     const h = terrain.heightAt(x, z);
-    if (h < WATER_LEVEL + 0.8 || lakeAmount(x, z) > 0.01) continue;
+    if (h < WATER_LEVEL + 0.8 || lakeAmount(x, z) > 0.01 || inClearing(clear, x, z)) continue;
     const near = track.nearest(x, z, 46);
     const edge = near ? Math.abs(near.lat) - track.sample(near.i).half : 99;
     if (edge < 4.5) continue;
@@ -200,6 +223,7 @@ export function buildTrees(placed: Placed[], world: RAPIER.World) {
     if (!list.length) continue;
     // crown
     let crownGeo: THREE.BufferGeometry;
+    let coreGeo: THREE.BufferGeometry | null = null;
     if (kind.pine) {
       // three stacked cones of cards, narrowing upward
       const parts: THREE.BufferGeometry[] = [];
@@ -210,23 +234,30 @@ export function buildTrees(placed: Placed[], world: RAPIER.World) {
       }
       crownGeo = mergeGeos(parts);
     } else {
-      crownGeo = crownGeometry(70, kind.rx, kind.ry, 1.5);
+      crownGeo = crownGeometry(QUALITY.crownCards, kind.rx, kind.ry, QUALITY.crownCards > 80 ? 1.15 : 1.45);
       crownGeo.translate(0, kind.trunkH + kind.ry * 0.85, 0);
+      coreGeo = coreGeometry(kind.rx * 0.62, kind.ry * 0.62);
+      coreGeo.translate(0, kind.trunkH + kind.ry * 0.85, 0);
     }
-    const mat = new ToonMaterial({ alphaTest: 0.5, side: THREE.DoubleSide });
-    const tint = (hash(instanceIndex) as N).mul(0.18).add(0.91);
-    const facing = smoothstep(-0.3, 0.85, (normalWorld as N).dot(sunDir));
-    const blotch = (mx_noise_float((positionWorld as N).mul(0.5)) as N).mul(0.15);
-    mat.colorNode = mix(color(kind.a), color(kind.b), facing.add(blotch).clamp()).mul(tint) as N;
-    mat.opacityNode = texture(leaf, uv()).r as N;
-    // the crown sways with the wind, more at the top
-    const ph = (hash(instanceIndex.add(7)) as N).mul(6.28);
-    const sway = sin(time.mul(1.3).add(ph)).mul(0.5).add(sin(time.mul(2.1).add(ph.mul(1.7))).mul(0.25));
-    const hgt = (positionLocal as N).y.div(kind.trunkH + kind.ry * 2).clamp();
-    const wd = (WIND.dir as N).normalize();
-    const amt = sway.mul(hgt).mul(hgt).mul(0.35).mul(WIND.strength);
-    mat.positionNode = (positionLocal as N).add(vec3(wd.x.mul(amt), float(0), wd.y.mul(amt)));
-    const crowns = new THREE.InstancedMesh(crownGeo, mat, list.length);
+    const crownMat = (leafy: boolean) => {
+      const mat = new ToonMaterial(leafy ? { alphaTest: 0.5, side: THREE.DoubleSide } : {});
+      const tint = (hash(instanceIndex) as N).mul(0.18).add(0.91);
+      const facing = smoothstep(-0.3, 0.85, (normalWorld as N).dot(sunDir));
+      const blotch = (mx_noise_float((positionWorld as N).mul(0.5)) as N).mul(0.15);
+      // the core sits a touch darker, as the inside of a crown would
+      mat.colorNode = mix(color(kind.a), color(kind.b), facing.add(blotch).clamp()).mul(tint).mul(leafy ? 1 : 0.9) as N;
+      if (leafy) mat.opacityNode = texture(leaf, uv()).r as N;
+      // the crown sways with the wind, more at the top
+      const ph = (hash(instanceIndex.add(7)) as N).mul(6.28);
+      const sway = sin(time.mul(1.3).add(ph)).mul(0.5).add(sin(time.mul(2.1).add(ph.mul(1.7))).mul(0.25));
+      const hgt = (positionLocal as N).y.div(kind.trunkH + kind.ry * 2).clamp();
+      const wd = (WIND.dir as N).normalize();
+      const amt = sway.mul(hgt).mul(hgt).mul(0.35).mul(WIND.strength);
+      mat.positionNode = (positionLocal as N).add(vec3(wd.x.mul(amt), float(0), wd.y.mul(amt)));
+      return mat;
+    };
+    const crowns = new THREE.InstancedMesh(crownGeo, crownMat(true), list.length);
+    const cores = coreGeo ? new THREE.InstancedMesh(coreGeo, crownMat(false), list.length) : null;
     // trunk
     const tg = new THREE.CylinderGeometry(0.16, 0.32, kind.trunkH + 1.2, 7);
     tg.translate(0, (kind.trunkH + 1.2) / 2 - 0.3, 0);
@@ -239,6 +270,7 @@ export function buildTrees(placed: Placed[], world: RAPIER.World) {
       sc.setScalar(p.s);
       m.compose(new THREE.Vector3(p.x, p.y, p.z), q, sc);
       crowns.setMatrixAt(i, m);
+      cores?.setMatrixAt(i, m);
       trunks.setMatrixAt(i, m);
       // a trunk the cars hit
       const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(p.x, p.y + 1.5, p.z));
@@ -252,7 +284,8 @@ export function buildTrees(placed: Placed[], world: RAPIER.World) {
     });
     // crowns cast shadows on the ground but not on themselves, or every crown is a dark lump
     crowns.receiveShadow = false;
-    for (const im of [crowns, trunks]) {
+    if (cores) cores.receiveShadow = false;
+    for (const im of [crowns, trunks, ...(cores ? [cores] : [])]) {
       im.castShadow = true;
       if (im === trunks) im.receiveShadow = true;
       im.computeBoundingSphere();
@@ -291,7 +324,7 @@ function mergeGeos(list: THREE.BufferGeometry[]) {
 
 // ---------------- bushes and rocks ----------------
 
-export function buildBushesAndRocks(terrain: Terrain, track: Track, world: RAPIER.World) {
+export function buildBushesAndRocks(terrain: Terrain, track: Track, world: RAPIER.World, clear: Clearing[] = []) {
   seed = 777;
   const group = new THREE.Group();
   group.name = 'bushes-rocks';
@@ -304,7 +337,7 @@ export function buildBushesAndRocks(terrain: Terrain, track: Track, world: RAPIE
     const x = (rnd() * 2 - 1) * 170,
       z = (rnd() * 2 - 1) * 170;
     const h = terrain.heightAt(x, z);
-    if (h < WATER_LEVEL + 0.5 || lakeAmount(x, z) > 0.01) continue;
+    if (h < WATER_LEVEL + 0.5 || lakeAmount(x, z) > 0.01 || inClearing(clear, x, z)) continue;
     const near = track.nearest(x, z, 30);
     const edge = near ? Math.abs(near.lat) - track.sample(near.i).half : 30;
     if (edge < 1.8) continue;
@@ -316,7 +349,7 @@ export function buildBushesAndRocks(terrain: Terrain, track: Track, world: RAPIE
   }
   const bushKinds = [
     { a: 0x4d8a30, b: 0xb3d452 },
-    { a: 0x8a4fb8, b: 0xd9a2ef }, // flowering
+    { a: 0x9c6a9e, b: 0xe8bfd9 }, // flowering: soft lilac
   ];
   bushKinds.forEach((bk, k) => {
     const list = bushes.filter((b) => b.kind === k);
@@ -328,15 +361,24 @@ export function buildBushesAndRocks(terrain: Terrain, track: Track, world: RAPIE
     mat.colorNode = mix(color(bk.a), color(bk.b), facing).mul((hash(instanceIndex) as N).mul(0.2).add(0.9)) as N;
     mat.opacityNode = texture(leaf, uv()).r as N;
     const im = new THREE.InstancedMesh(geo, mat, list.length);
+    // a solid heart, as the tree crowns have
+    const coreGeo = coreGeometry(1.2, 0.8);
+    coreGeo.translate(0, 0.9, 0);
+    const coreMat = new ToonMaterial();
+    coreMat.colorNode = mix(color(bk.a), color(bk.b), facing).mul((hash(instanceIndex) as N).mul(0.2).add(0.9)).mul(0.9) as N;
+    const core = new THREE.InstancedMesh(coreGeo, coreMat, list.length);
     const m = new THREE.Matrix4();
     list.forEach((p, i) => {
       m.compose(new THREE.Vector3(p.x, p.y - 0.1, p.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), p.rot), new THREE.Vector3(p.s, p.s, p.s));
       im.setMatrixAt(i, m);
+      core.setMatrixAt(i, m);
     });
-    im.castShadow = true;
-    im.receiveShadow = false;
-    im.computeBoundingSphere();
-    group.add(im);
+    for (const x of [im, core]) {
+      x.castShadow = true;
+      x.receiveShadow = false;
+      x.computeBoundingSphere();
+      group.add(x);
+    }
   });
 
   // rocks: pale cut stones near cliffs, banks and the shore, and a few in the meadow
@@ -357,6 +399,7 @@ export function buildBushesAndRocks(terrain: Terrain, track: Track, world: RAPIE
     const x = (rnd() * 2 - 1) * 170,
       z = (rnd() * 2 - 1) * 170;
     const h = terrain.heightAt(x, z);
+    if (inClearing(clear, x, z)) continue;
     const near = track.nearest(x, z, 30);
     const edge = near ? Math.abs(near.lat) - track.sample(near.i).half : 30;
     if (edge < 2.2) continue;
