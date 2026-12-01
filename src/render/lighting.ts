@@ -77,6 +77,8 @@ function cloudTexture(size = 256) {
   return tex;
 }
 const cloudTex = cloudTexture();
+/** The same soft tiling noise, for anything that wants cheap noise from a texture instead of computing it. */
+export const noiseTex = cloudTex;
 
 function cloudShade(): N {
   const uvc = (positionWorld as N).xz.sub((CLOUDS.drift as N).mul(time)).div(CLOUDS.size);

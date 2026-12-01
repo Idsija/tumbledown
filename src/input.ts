@@ -49,6 +49,8 @@ addEventListener(
   (e) => {
     touchSeen = true;
     document.body.classList.add('touch');
+    // taps on the menu and buttons are clicks, not driving
+    if (e.target instanceof Element && e.target.closest('button, .menu')) return;
     for (const t of Array.from(e.changedTouches)) {
       if (t.clientX < innerWidth * 0.5 && touch.steerId === null && !buttonAt(t.clientX, t.clientY)) {
         touch.steerId = t.identifier;
@@ -96,20 +98,31 @@ function deadzone(v: number, d = 0.15) {
 
 let padResetHeld = false;
 
-/** The first player's controls: every keyboard layout, the first gamepad and touch together. */
-export function readControls(): Controls {
+/** One player's controls. With one person playing, player 0 gets every key, the first gamepad and touch; with two,
+ * player 0 has W A S D and Space (and the first gamepad and touch), player 1 the arrows and Enter (and the second
+ * gamepad). */
+export function readControls(player = 0, split = false): Controls {
   const c = emptyControls();
-  // keyboard
-  if (any('KeyW', 'ArrowUp')) c.throttle = 1;
-  if (any('KeyS', 'ArrowDown')) c.brake = 1;
-  c.steer = (any('KeyD', 'ArrowRight') ? 1 : 0) - (any('KeyA', 'ArrowLeft') ? 1 : 0);
-  c.handbrake = any('Space', 'ShiftLeft', 'ShiftRight');
-  c.reset = pressed.has('KeyR');
+  const p1 = player === 0;
+  const up = split ? (p1 ? any('KeyW') : any('ArrowUp')) : any('KeyW', 'ArrowUp');
+  const dn = split ? (p1 ? any('KeyS') : any('ArrowDown')) : any('KeyS', 'ArrowDown');
+  const lt = split ? (p1 ? any('KeyA') : any('ArrowLeft')) : any('KeyA', 'ArrowLeft');
+  const rt = split ? (p1 ? any('KeyD') : any('ArrowRight')) : any('KeyD', 'ArrowRight');
+  const hb = split
+    ? p1
+      ? any('Space', 'ShiftLeft')
+      : any('Enter', 'ShiftRight', 'Slash', 'Period')
+    : any('Space', 'ShiftLeft', 'ShiftRight');
+  if (up) c.throttle = 1;
+  if (dn) c.brake = 1;
+  c.steer = (rt ? 1 : 0) - (lt ? 1 : 0);
+  c.handbrake = hb;
+  c.reset = p1 && pressed.has('KeyR');
 
-  // gamepad
-  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-  for (const p of pads) {
-    if (!p || !p.connected) continue;
+  // gamepad: the n-th connected pad belongs to player n
+  const pads = (navigator.getGamepads ? Array.from(navigator.getGamepads()) : []).filter((p) => p && p.connected) as Gamepad[];
+  const p = pads[player];
+  if (p) {
     const b = (i: number) => p.buttons[i]?.value ?? 0;
     const sx = deadzone(p.axes[0] ?? 0);
     if (Math.abs(sx) > Math.abs(c.steer)) c.steer = sx;
@@ -118,22 +131,37 @@ export function readControls(): Controls {
     c.throttle = Math.max(c.throttle, b(7), b(0));
     c.brake = Math.max(c.brake, b(6));
     if (b(1) > 0.5 || b(5) > 0.5) c.handbrake = true;
-    const r = b(3) > 0.5;
-    if (r && !padResetHeld) c.reset = true;
-    padResetHeld = r;
-    break;
+    if (p1) {
+      const r = b(3) > 0.5;
+      if (r && !padResetHeld) c.reset = true;
+      padResetHeld = r;
+    }
   }
 
-  // touch
-  if (touchSeen) {
+  // touch is the first player's
+  if (touchSeen && p1) {
     if (touch.steerId !== null && Math.abs(touch.steer) > Math.abs(c.steer)) c.steer = touch.steer;
     if (touch.gas) c.throttle = 1;
     if (touch.brake) c.brake = 1;
     if (touch.drift) c.handbrake = true;
   }
-
-  pressed.clear();
   return c;
+}
+
+/** Forget the one-shot key presses; call once per physics step after reading every player. */
+export function endControls() {
+  pressed.clear();
+}
+
+/** A key pressed since the last endControls (for menus). */
+export function wasPressed(code: string) {
+  return pressed.has(code);
+}
+
+/** Start or Enter on any gamepad. */
+export function padStartPressed() {
+  const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()) : [];
+  return pads.some((p) => p && p.connected && ((p.buttons[9]?.pressed ?? false) || (p.buttons[0]?.pressed ?? false)));
 }
 
 export function keyPressed(code: string) {

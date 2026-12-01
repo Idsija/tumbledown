@@ -16,6 +16,7 @@ await page.waitForFunction(() => window.__ready === true, null, { timeout: 12000
 const steps = JSON.parse(drive);
 if (process.env.TOP) await page.evaluate(() => window.__game.topView(true));
 for (const s of steps) {
+  if (s.js) await page.evaluate(s.js);
   if (s.at !== undefined) await page.evaluate((i) => window.__game.teleport(i), s.at);
   if (s.sim) await page.evaluate(([sec, c]) => window.__game.simAhead(sec, c), [s.sim, s.c ?? null]);
   else {

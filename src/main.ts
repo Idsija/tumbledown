@@ -4,7 +4,7 @@ import * as THREE from 'three/webgpu';
 import { initPhysics, addTerrainCollider, STEP } from './physics';
 import { View, HAZE } from './render/view';
 import { CameraRig } from './render/cameraRig';
-import { buildTrack, WATER_LEVEL } from './track/course';
+import { buildTrack } from './track/course';
 import { Terrain } from './world/terrain';
 import { buildGround, buildWater, makeFieldTexture } from './world/ground';
 import { buildGrass, buildFlowers, Trail } from './world/grass';
@@ -15,10 +15,11 @@ import { Birds } from './world/birds';
 import { courseLayout } from './world/layout';
 import { startAudio, toggleMute, updateAudio, thump } from './audio';
 import type { Car as CarT } from './car/car';
-import { Car, DEFAULT_CAR } from './car/car';
-import { CarView, LIVERIES } from './car/carModel';
-import { readControls, emptyControls, type Controls } from './input';
-import { params, QUALITY } from './config';
+import { readControls, emptyControls, endControls, wasPressed, padStartPressed, type Controls } from './input';
+import { params, QUALITY, QUALITY_CHOICE, nextQualityChoice, qualityLabel } from './config';
+import { Match, type Racer } from './game/match';
+import { Hud } from './game/hud';
+import { FrameMeter, AutoScaler } from './game/perf';
 
 const $ = (id: string) => document.getElementById(id)!;
 
@@ -35,11 +36,13 @@ async function boot() {
   view.scene.add(buildWater(terrain, field));
   const trail = new Trail();
   const grassCenter = new THREE.Vector2();
-  view.scene.add(buildGrass(terrain, field, trail, grassCenter));
-  view.scene.add(buildFlowers(terrain, field, trail, grassCenter));
+  const grassMesh = buildGrass(terrain, field, trail, grassCenter);
+  const flowerMesh = buildFlowers(terrain, field, trail, grassCenter);
+  view.scene.add(grassMesh, flowerMesh);
   const layout = courseLayout(track, terrain);
-  view.scene.add(buildTrees(placeTrees(terrain, track, layout.clearings), world));
-  view.scene.add(buildBushesAndRocks(terrain, track, world, layout.clearings));
+  const trees = buildTrees(placeTrees(terrain, track, layout.clearings), world);
+  const bushes = buildBushesAndRocks(terrain, track, world, layout.clearings);
+  view.scene.add(trees, bushes);
   const W = layout.windmill;
   const windmill = new Windmill(W.x, W.y, W.z, W.facing, world);
   view.scene.add(windmill.root);
@@ -94,109 +97,137 @@ async function boot() {
   addEventListener('pointerdown', wake);
   addEventListener('touchstart', wake, { passive: true });
 
-  // the car on the start line
-  const startPose = (i: number) => {
-    const s = track.sample(i);
-    return { x: s.x, y: terrain.heightAt(s.x, s.z) + 1.0, z: s.z, heading: Math.atan2(s.tx, s.tz) };
-  };
-  const p0 = startPose(2);
-  const car = new Car(world, DEFAULT_CAR, p0.x, p0.y, p0.z, p0.heading);
-  const carView = new CarView(DEFAULT_CAR, LIVERIES[0]);
-  view.scene.add(carView.root);
-
+  // the match: four cars, the computer driving all of them behind the menu until someone presses start
   const rig = new CameraRig(view.camera, track);
-  rig.snap(p0.x, p0.y, p0.z);
-
-  // where the car last was safely on the road, to put it back after a fall
-  let safeIndex = 2;
-  let fallT = 0;
-  let lastIndex = 2;
-  let lapStart = performance.now();
-  let lapCount = 0;
-  let best = Infinity;
-  let lastLap = 0;
-
-  const reset = (i: number) => {
-    const p = startPose(i);
-    car.place(p.x, p.y, p.z, p.heading);
-    fallT = 0;
+  let menuOpen = true;
+  const match = new Match(world, track, terrain, view.scene, {
+    knockedOut: (r, x, y, z) => {
+      // a puff where it left the picture, and a knock you can hear
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        dust.emit(x + Math.cos(a) * 1.2, y + 0.2, z + Math.sin(a) * 1.2, Math.cos(a) * 6, 2.2, Math.sin(a) * 6, 1.0, 1.0, 0);
+      }
+      if (!menuOpen) {
+        thump(r.human >= 0 ? 0.9 : 0.5);
+        rig.bump(r.human >= 0 ? 0.6 : 0.25);
+        if (match.state === 'race') hud.toast(`${names(r)} ${r.human >= 0 && match.humans === 1 ? 'are' : 'is'} out`, r.colour);
+      }
+    },
+  });
+  const startMatch = (humans: number) => {
+    menuOpen = humans === 0;
+    hud.showMenu(menuOpen);
+    match.start(humans);
+    const f = match.focus();
+    if (f) rig.snap(f.x, f.y, f.z);
   };
+  const hud = new Hud(match, (n) => startMatch(n), () => {
+    nextQualityChoice();
+    location.reload();
+  });
+  hud.setQuality(qualityLabel(QUALITY_CHOICE));
+  startMatch(0);
+  hud.showMenu(true);
 
-  // test hooks: a script can drive the car (window.__drive = {throttle, steer...}) and read its state
+  const names = (r: Racer) => (r.human < 0 ? r.name : match.humans === 1 ? 'You' : `P${r.human + 1}`);
+  // a tap on the picture after a match starts the next one
+  view.renderer.domElement.addEventListener('pointerdown', () => {
+    if (match.state === 'matchOver' && match.humans > 0) startMatch(match.humans);
+  });
+
+  // test hooks: a script can drive player 1 and set up scenes
   const w = window as unknown as Record<string, unknown>;
   let scripted: Controls | null = null;
   let topView = false;
+  const human = (p: number) => (p === 0 && scripted ? scripted : readControls(p, match.humans >= 2));
+
+  const physicsStep = () => {
+    for (const r of match.racers) if (r.alive) r.car.update(STEP, match.controlsFor(r, human));
+    world.step();
+    for (const r of match.racers) {
+      r.car.snapshot();
+      if (!r.alive) continue;
+      for (const wh of r.car.wheels) if (wh.grounded) trail.stamp(wh.px, wh.pz, 0.62, 1);
+      if (match.state !== 'countdown') tyreEffects(r.car, r.id);
+      if (r.car.justLanded > 3.5 && (r.human >= 0 || (match.humans === 0 && r === match.leader()))) thump(Math.min(1, (r.car.justLanded - 2) / 10));
+    }
+    match.afterStep(STEP);
+  };
+
   /** tests: run the simulation ahead by some seconds without drawing */
   const simAhead = (seconds: number, c: Controls | null) => {
+    const keep = scripted;
+    if (c) scripted = { ...emptyControls(), ...c };
     for (let t = 0; t < seconds; t += STEP) {
-      car.update(STEP, c ? { ...emptyControls(), ...c } : emptyControls());
-      world.step();
-      car.snapshot();
-      for (const wh of car.wheels) if (wh.grounded) trail.stamp(wh.px, wh.pz, 0.62, 1);
-      tyreEffects(car, 0);
+      physicsStep();
       dust.update(STEP);
       bales.update();
     }
-    const t = car.body.translation();
-    rig.snap(t.x, t.y, t.z);
+    scripted = keep;
+    const f = match.focus();
+    if (f) rig.snap(f.x, f.y, f.z);
+  };
+  /** tests: switch parts of the scene off to see what they cost */
+  let postOff = false;
+  const toggle = (off: string[], hide: boolean) => {
+    const parts: Record<string, THREE.Object3D> = { grass: grassMesh, flowers: flowerMesh, trees, bushes };
+    for (const k of off) if (parts[k]) parts[k].visible = !hide;
+    if (off.includes('shadows')) view.renderer.shadowMap.enabled = !hide;
+    if (off.includes('post')) postOff = hide;
   };
   w.__game = {
-    teleport: (i: number) => {
-      reset(i);
-      const t = car.body.translation();
-      rig.snap(t.x, t.y, t.z);
+    toggle,
+    /** start a match with this many people, lined up at road sample i, skipping the countdown */
+    play: (humans: number, i = 2) => {
+      startMatch(humans);
+      match.debugGrid(i);
+      const f = match.focus();
+      if (f) rig.snap(f.x, f.y, f.z);
     },
-    simAhead, topView: (on: boolean) => (topView = on), car, track, terrain, world, view, rig, reset, setControls: (c: Controls | null) => (scripted = c ? { ...emptyControls(), ...c } : null) };
+    teleport: (i: number) => {
+      match.debugGrid(i);
+      const f = match.focus();
+      if (f) rig.snap(f.x, f.y, f.z);
+    },
+    simAhead, topView: (on: boolean) => (topView = on), match, track, terrain, world, view, rig,
+    get car() {
+      return match.racers[0].car;
+    },
+    setControls: (c: Controls | null) => (scripted = c ? { ...emptyControls(), ...c } : null),
+  };
+
+  // keeping the frame rate up
+  const meter = new FrameMeter();
+  const scaler = new AutoScaler();
+  const auto = QUALITY_CHOICE === 'auto';
+  if (auto) {
+    // start a step down from the most this level allows, and climb if there's room
+    scaler.scale = devicePixelRatio > 1.6 ? 0.75 : 1;
+    view.setScale(scaler.scale);
+  }
+  let hudT = 0;
 
   let acc = 0;
   let last = performance.now();
-  const speedEl = $('speed').querySelector('b')!;
-  const lapsEl = $('laps');
   const fixedDt = params.get('fixed') === '1'; // tests: advance exactly one step per frame
+  const fwd = new THREE.Vector3();
 
   function frame(now: number) {
-    let dt = Math.min(0.1, (now - last) / 1000);
+    const rawMs = now - last;
+    let dt = Math.min(0.1, rawMs / 1000);
     last = now;
     if (fixedDt) dt = STEP;
+    meter.tick(rawMs);
     acc += dt;
     while (acc >= STEP) {
-      const c = scripted ?? readControls();
-      if (c.reset) reset(safeIndex);
-      car.update(STEP, c);
-      world.step();
-      car.snapshot();
+      physicsStep();
       acc -= STEP;
-      for (const wh of car.wheels) if (wh.grounded) trail.stamp(wh.px, wh.pz, 0.62, 1);
-      tyreEffects(car, 0);
-      if (car.justLanded > 3.5) thump(Math.min(1, (car.justLanded - 2) / 10));
-
-      // where are we on the road?
-      const t = car.body.translation();
-      const near = track.nearest(t.x, t.z, 40);
-      if (near && Math.abs(near.lat) < track.sample(near.i).half + 0.5 && car.grounded >= 2) {
-        safeIndex = near.i;
-        // laps: crossing the start line forwards
-        const N = track.samples.length;
-        if (lastIndex > N - 40 && near.i < 40) {
-          const lapT = (performance.now() - lapStart) / 1000;
-          if (lapCount > 0) {
-            lastLap = lapT;
-            best = Math.min(best, lapT);
-          }
-          lapCount++;
-          lapStart = performance.now();
-        }
-        lastIndex = near.i;
-      }
-      // in the lake or far off the land: back on the road after a moment
-      const lost = t.y < WATER_LEVEL - 0.6 || !near || t.y < terrain.heightAt(t.x, t.z) - 4;
-      fallT = lost ? fallT + STEP : 0;
-      if (fallT > 1.2) reset(safeIndex);
     }
     const alpha = acc / STEP;
-    carView.update(car, alpha);
-    const v = car.body.linvel();
-    rig.update(dt, carView.root.position.x, carView.root.position.y, carView.root.position.z, v.x, v.z, car.speed);
+    for (const r of match.racers) if (r.alive) r.view.update(r.car, alpha);
+    const f = match.focus();
+    rig.zoom = 1 - match.squeeze * 0.4;
+    if (f) rig.update(dt, f.x, f.y, f.z, f.vx, f.vz, f.speed);
     if (topView) {
       HAZE.near.value = 5000;
       HAZE.far.value = 6000;
@@ -205,31 +236,66 @@ async function boot() {
       view.camera.position.set(0, 760, 1);
       view.camera.lookAt(0, 0, 0);
     }
-    if (car.landing > 6) {
-      rig.bump(Math.min(1, (car.landing - 6) / 10));
+    view.camera.updateMatrixWorld();
+    match.frame(dt, view.camera);
+    // the car you hear: the first player's, or whoever leads when nobody (or nobody left) is playing
+    const you = match.racers.find((r) => r.human === 0 && r.alive) ?? match.leader();
+    for (const r of match.racers) {
+      if (r.car.landing > 6 && (r === you || match.humans === 0)) rig.bump(Math.min(1, (r.car.landing - 6) / 10) * (r === you ? 1 : 0.4));
+      r.car.landing = 0;
     }
-    car.landing = 0;
-    grassCenter.set(rig.focus.x, rig.focus.z);
+    // the grass square sits a little ahead of the framed point, where more of the picture is
+    fwd.set(Math.sin(rig.yaw), 0, Math.cos(rig.yaw));
+    grassCenter.set(rig.focus.x + fwd.x * 6, rig.focus.z + fwd.z * 6);
     windmill.update(dt, 1);
     bales.update();
-    const cp = carView.root.position;
-    birds.update(dt, [{ x: cp.x, z: cp.z, speed: car.speed }]);
-    let slip = 0;
-    for (const wh of car.wheels) if (wh.grounded) slip = Math.max(slip, wh.slip);
-    if (car.handbrake && car.speed > 4) slip = Math.max(slip, 0.6);
-    updateAudio(dt, car.speed, car.throttle, slip, car.grounded === 0);
+    birds.update(
+      dt,
+      match.alive.map((r) => {
+        const p = r.view.root.position;
+        return { x: p.x, z: p.z, speed: r.car.speed };
+      }),
+    );
+    if (you) {
+      const c = you.car;
+      let slip = 0;
+      for (const wh of c.wheels) if (wh.grounded) slip = Math.max(slip, wh.slip);
+      if (c.handbrake && c.speed > 4) slip = Math.max(slip, 0.6);
+      updateAudio(dt, c.speed, match.state === 'race' || match.state === 'matchOver' ? c.throttle : 0.15, slip, c.grounded === 0);
+    }
     dust.update(dt);
     trail.update(dt);
-    view.render();
 
-    speedEl.textContent = String(Math.round(Math.abs(car.forwardSpeed) * 3.6));
-    const cur = lapCount > 0 ? (performance.now() - lapStart) / 1000 : 0;
-    lapsEl.textContent = lapCount > 0 ? `Lap ${cur.toFixed(1)}s${lastLap ? `  ·  last ${lastLap.toFixed(2)}s` : ''}${best < Infinity ? `  ·  best ${best.toFixed(2)}s` : ''}` : '';
+    // menus and rematch
+    if (menuOpen) {
+      if (wasPressed('Enter') || wasPressed('NumpadEnter') || wasPressed('Digit1')) startMatch(1);
+      else if (wasPressed('Digit2')) startMatch(2);
+    } else {
+      if (match.state === 'matchOver' && (wasPressed('Enter') || wasPressed('Space') || padStartPressed())) startMatch(match.humans);
+      if (wasPressed('Escape')) startMatch(0);
+    }
+    endControls();
+
+    // Auto quality: trade resolution and grass for frame rate
+    if (auto && scaler.update(dt, meter.ms)) {
+      view.setScale(scaler.scale);
+      grassMesh.userData.setDensity(scaler.density);
+      flowerMesh.userData.setDensity(scaler.density);
+    }
+    hudT -= dt;
+    if (hudT <= 0) {
+      hudT = 0.5;
+      hud.setFps(meter.fps, auto ? scaler.scale : 1);
+    }
+    hud.update(match, names);
+
+    if (postOff) view.renderer.render(view.scene, view.camera);
+    else view.render();
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
   $('loading').classList.add('gone');
-  console.log(`[tumbledown] ${view.backend}, quality ${QUALITY.name}, track ${track.length.toFixed(0)} m`);
+  console.log(`[tumbledown] ${view.backend}, quality ${QUALITY.name} (${QUALITY_CHOICE}), track ${track.length.toFixed(0)} m`);
   (w as Record<string, unknown>).__ready = true;
 }
 
