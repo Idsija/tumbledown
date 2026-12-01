@@ -36,8 +36,8 @@ export class View {
 
   constructor(container: HTMLElement) {
     const forceWebGL = params.get('gl') === '1';
-    this.renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, QUALITY.maxPixelRatio));
+    this.renderer = new THREE.WebGPURenderer({ antialias: QUALITY.msaa, forceWebGL, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(this.pixelRatio());
     this.renderer.setSize(innerWidth, innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.NoToneMapping;
@@ -90,6 +90,18 @@ export class View {
     const v = length((screenUV as N).sub(0.5).mul(vec2(1.0, 0.85)));
     out = vec4(out.rgb.mul(float(1).sub(max(v.sub(0.42), 0).mul(0.55))), 1);
     this.pipeline = new THREE.RenderPipeline(this.renderer, out);
+  }
+
+  /** resolution as a share of the most this quality level allows (Auto lowers it when frames run slow) */
+  private scale = 1;
+  private pixelRatio() {
+    return Math.max(0.5, Math.min(devicePixelRatio, QUALITY.maxPixelRatio) * this.scale);
+  }
+  setScale(scale: number) {
+    if (Math.abs(scale - this.scale) < 0.01) return;
+    this.scale = scale;
+    this.renderer.setPixelRatio(this.pixelRatio());
+    this.renderer.setSize(innerWidth, innerHeight);
   }
 
   resize() {

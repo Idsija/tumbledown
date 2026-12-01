@@ -35,6 +35,8 @@ export class CameraRig {
   }
   private dist = CAM.dist;
   private shake = 0;
+  /** closes the camera in (below 1) when a round drags on */
+  zoom = 1;
 
   constructor(
     private camera: THREE.PerspectiveCamera,
@@ -85,7 +87,7 @@ export class CameraRig {
     this.target.x += (ax - this.target.x) * k;
     this.target.z += (az - this.target.z) * k;
     this.target.y += (y - this.target.y) * (1 - Math.exp(-2.5 * dt));
-    const wantDist = CAM.dist + (CAM.distFast - CAM.dist) * Math.min(1, speed / 32);
+    const wantDist = (CAM.dist + (CAM.distFast - CAM.dist) * Math.min(1, speed / 32)) * this.zoom;
     this.dist += (wantDist - this.dist) * (1 - Math.exp(-1.2 * dt));
 
     const tilt = CAM.tilt * DEG;

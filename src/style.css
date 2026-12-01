@@ -21,3 +21,39 @@ body.touch #help { display: none; }
 #touch .brake { right: 128px; bottom: 24px; width: 66px; height: 66px; }
 #touch .drift { right: 40px; bottom: 140px; width: 66px; height: 66px; }
 #touch .pad { position: fixed; left: 24px; bottom: 30px; color: rgba(255,243,220,.7); font-size: 12px; font-weight: 700; }
+
+/* ---- the match ---- */
+.game-hud { position: fixed; inset: 0; pointer-events: none; }
+.board { position: fixed; top: max(12px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); display: flex; gap: 8px; transition: opacity .3s; }
+.board.gone { opacity: 0; }
+.chip { display: flex; align-items: center; gap: 7px; padding: 5px 10px 5px 8px; border-radius: 999px; background: rgba(255,243,220,.82); box-shadow: 0 2px 0 rgba(43,35,64,.18); font-weight: 800; font-size: 13px; color: var(--ink); transition: opacity .3s, transform .3s; }
+.chip::before { content: ''; width: 12px; height: 12px; border-radius: 50%; background: var(--c); box-shadow: inset 0 -2px 0 rgba(0,0,0,.18); }
+.chip.out { opacity: .38; transform: scale(.92); }
+.chip.lead { box-shadow: 0 0 0 2px var(--c), 0 2px 0 rgba(43,35,64,.18); }
+.chip .pips { display: flex; gap: 3px; }
+.chip .pips i { width: 7px; height: 7px; border-radius: 50%; background: rgba(43,35,64,.16); }
+.chip .pips i.on { background: var(--c); }
+.banner { position: fixed; top: 19%; left: 0; right: 0; text-align: center; font-weight: 900; font-size: clamp(40px, 9vw, 96px); letter-spacing: -0.02em; color: var(--cream); text-shadow: 0 4px 0 rgba(43,35,64,.35); }
+.banner.pop { animation: pop .5s cubic-bezier(.2,1.6,.4,1); }
+@keyframes pop { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+.banner-sub { position: fixed; top: calc(19% + clamp(48px, 10vw, 110px)); left: 0; right: 0; text-align: center; font-weight: 800; font-size: 17px; color: var(--cream); text-shadow: 0 2px 0 rgba(43,35,64,.4); }
+.menu { position: fixed; inset: 0; display: grid; place-items: end center; padding: 0 16px max(40px, env(safe-area-inset-bottom)); background: linear-gradient(to top, rgba(43,35,64,.45), rgba(43,35,64,0) 60%); transition: opacity .35s; }
+.menu.gone { opacity: 0; pointer-events: none; }
+.menu-card { max-width: 560px; text-align: center; color: var(--cream); text-shadow: 0 2px 0 rgba(43,35,64,.45); }
+.menu-card h1 { margin: 0 0 6px; font-size: clamp(44px, 9vw, 76px); font-weight: 900; letter-spacing: -0.02em; }
+.menu-card .rule { margin: 0 0 18px; font-size: 16px; font-weight: 700; line-height: 1.4; }
+.menu-row { display: flex; gap: 12px; justify-content: center; margin-bottom: 14px; }
+.menu-card button.go { font: inherit; font-weight: 900; font-size: 19px; padding: 13px 26px; border-radius: 999px; border: 0; background: var(--cream); color: var(--ink); box-shadow: 0 4px 0 rgba(43,35,64,.35); cursor: pointer; text-shadow: none; }
+.menu-card button.go.alt { background: #ffd27a; }
+.menu-card button.go:active { transform: translateY(3px); box-shadow: 0 1px 0 rgba(43,35,64,.35); }
+.menu-card .keys { margin: 4px 0 0; font-size: 13px; font-weight: 700; opacity: .9; }
+.menu-card .touch-only { display: none; }
+body.touch .menu-card .touch-only { display: block; }
+.perf { position: fixed; top: max(10px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); display: flex; gap: 8px; align-items: center; font-size: 12px; font-weight: 800; color: var(--cream); text-shadow: 0 1px 0 rgba(43,35,64,.6); }
+.perf .fps { font-variant-numeric: tabular-nums; }
+.perf button.quality { font: inherit; font-size: 12px; font-weight: 800; padding: 5px 10px; border-radius: 999px; border: 0; background: rgba(255,243,220,.82); color: var(--ink); cursor: pointer; }
+@media (max-width: 640px) { .chip .name { display: none; } .board { top: max(46px, env(safe-area-inset-top)); } }
+.game-hud.menu-open .banner, .game-hud.menu-open .banner-sub, .game-hud.menu-open .toast { display: none; }
+body.menu-open #help, body.menu-open #touch { display: none; }
+.toast { position: fixed; top: calc(max(12px, env(safe-area-inset-top)) + 40px); left: 50%; transform: translateX(-50%) translateY(-6px); padding: 4px 12px; border-radius: 999px; background: var(--c); color: #fff; font-weight: 900; font-size: 14px; text-shadow: 0 1px 0 rgba(0,0,0,.25); opacity: 0; transition: opacity .25s, transform .25s; }
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }

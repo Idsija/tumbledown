@@ -6,9 +6,9 @@
 import * as THREE from 'three/webgpu';
 import {
   attribute, positionGeometry, uniform, texture, vec2, vec3, float, mix, smoothstep, sin, cos, fract, floor, max,
-  mx_noise_float, time, color, length, clamp, abs,
+  mx_noise_float, time, color, length, clamp, abs, varying,
 } from 'three/tsl';
-import { ToonMaterial } from '../render/lighting';
+import { ToonMaterial, noiseTex } from '../render/lighting';
 import type { Terrain } from './terrain';
 import { fieldUV } from './ground';
 import { QUALITY } from '../config';
@@ -113,8 +113,19 @@ export function buildGrass(terrain: Terrain, fieldTex: THREE.DataTexture, trail:
       seed[k + 2] = rnd();
       seed[k + 3] = rnd();
     }
+  // shuffled, so drawing only the first part of the list (to save time on a slow device) still covers the whole
+  // square evenly, just thinner
+  for (let i = side * side - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    for (let c = 0; c < 4; c++) {
+      const t = seed[i * 4 + c];
+      seed[i * 4 + c] = seed[j * 4 + c];
+      seed[j * 4 + c] = t;
+    }
+  }
   blade.setAttribute('seed', new THREE.InstancedBufferAttribute(seed, 4));
   blade.instanceCount = side * side;
+  const total = side * side;
   blade.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
 
   const C = uniform(center) as N;
@@ -147,7 +158,7 @@ export function buildGrass(terrain: Terrain, fieldTex: THREE.DataTexture, trail:
   // gusts: a slow noise field travelling with the wind, plus a quick flutter per blade
   const wd = (WIND.dir as N).normalize();
   const gp = base2.mul(0.045).sub(wd.mul(time.mul(WIND.speed).mul(0.045)));
-  const gust = (mx_noise_float(vec3(gp.x, gp.y, time.mul(0.05))) as N).mul(0.5).add(0.5);
+  const gust = smoothstep(0.28, 0.72, (texture(noiseTex, gp.mul(0.25)) as N).r);
   const flutter = sin(time.mul(3.1).add(rand.mul(40))).mul(0.12);
   const bendAmt = gust.mul(gust).mul(0.95).add(0.12).add(flutter).mul(WIND.strength);
   // pressed blades lean over along the direction they were pushed (any direction will do from up here)
@@ -159,8 +170,10 @@ export function buildGrass(terrain: Terrain, fieldTex: THREE.DataTexture, trail:
   const mat = new ToonMaterial({ side: THREE.DoubleSide });
   mat.positionNode = pos;
   // a blade is dark at its foot and pale at its tip; drier and yellower where it grows thin, a few lighter clumps
-  const clump = (mx_noise_float(base2.mul(0.12)) as N).mul(0.5).add(0.5);
-  const tip = mix(GRASS.tip, GRASS.dry, smoothstep(0.55, 0.15, amount).add(clump.mul(0.25)));
+  // worked out once per blade corner, not once per pixel
+  const clump = varying(smoothstep(0.25, 0.75, (texture(noiseTex, base2.mul(0.03)) as N).r)) as N;
+  const amountV = varying(amount) as N;
+  const tip = mix(GRASS.tip, GRASS.dry, smoothstep(0.55, 0.15, amountV).add(clump.mul(0.25)));
   const yv = y;
   let col: N = mix(GRASS.base, GRASS.mid, smoothstep(0.0, 0.55, yv));
   col = mix(col, tip, smoothstep(0.45, 1.0, yv).mul(rand.mul(0.4).add(0.6)));
@@ -172,6 +185,10 @@ export function buildGrass(terrain: Terrain, fieldTex: THREE.DataTexture, trail:
   mesh.castShadow = false;
   mesh.name = 'grass';
   void fract;
+  /** draw this share of the blades, 0..1 */
+  mesh.userData.setDensity = (f: number) => {
+    blade.instanceCount = Math.max(1, Math.round(total * Math.min(1, Math.max(0, f))));
+  };
   return mesh;
 }
 
@@ -222,7 +239,7 @@ export function buildFlowers(terrain: Terrain, fieldTex: THREE.DataTexture, trai
   const g = positionGeometry as N;
   const wd = (WIND.dir as N).normalize();
   const gp = base2.mul(0.045).sub(wd.mul(time.mul(WIND.speed).mul(0.045)));
-  const gust = (mx_noise_float(vec3(gp.x, gp.y, time.mul(0.05))) as N).mul(0.5).add(0.5);
+  const gust = smoothstep(0.28, 0.72, (texture(noiseTex, gp.mul(0.25)) as N).r);
   const sway = gust.mul(0.25).add(sin(time.mul(2.3).add(sd.z.mul(30))).mul(0.04)).mul(WIND.strength);
   const p = vec3(base2.x.add(g.x.mul(sz)).add(wd.x.mul(sway)), f.r.add(stem), base2.y.add(g.z.mul(sz)).add(wd.y.mul(sway)));
   const mat = new ToonMaterial({ side: THREE.DoubleSide });
@@ -239,5 +256,8 @@ export function buildFlowers(terrain: Terrain, fieldTex: THREE.DataTexture, trai
   mesh.frustumCulled = false;
   mesh.receiveShadow = true;
   mesh.name = 'flowers';
+  mesh.userData.setDensity = (f: number) => {
+    geo.instanceCount = Math.max(1, Math.round(count * Math.min(1, Math.max(0, f))));
+  };
   return mesh;
 }
