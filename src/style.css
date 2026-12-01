@@ -1,0 +1,23 @@
+:root {
+  --ink: #2b2340;
+  --cream: #fff3dc;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #d7d6d0; font-family: ui-rounded, 'SF Pro Rounded', 'Nunito', system-ui, sans-serif; color: var(--ink); touch-action: none; user-select: none; -webkit-user-select: none; }
+#stage, #stage canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+#hud { position: fixed; top: 14px; left: 16px; display: flex; flex-direction: column; gap: 4px; pointer-events: none; }
+#hud .title { font-weight: 800; letter-spacing: 0.04em; font-size: 15px; color: var(--cream); text-shadow: 0 1px 0 rgba(43,35,64,.5); }
+#speed { font-size: 14px; color: var(--cream); text-shadow: 0 1px 0 rgba(43,35,64,.6); }
+#speed b { font-size: 28px; font-variant-numeric: tabular-nums; }
+#laps { font-size: 13px; color: var(--cream); text-shadow: 0 1px 0 rgba(43,35,64,.6); font-variant-numeric: tabular-nums; white-space: pre; }
+#help { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); font-size: 13px; color: var(--cream); text-shadow: 0 1px 0 rgba(43,35,64,.6); pointer-events: none; white-space: nowrap; }
+#loading { position: fixed; inset: 0; display: grid; place-items: center; font-weight: 700; font-size: 18px; color: var(--ink); background: #e9dccb; transition: opacity .6s; }
+#loading.gone { opacity: 0; pointer-events: none; }
+#touch { display: none; }
+body.touch #touch { display: block; }
+body.touch #help { display: none; }
+#touch .btn { position: fixed; display: grid; place-items: center; border-radius: 50%; background: rgba(255,243,220,.28); border: 2px solid rgba(255,243,220,.6); color: var(--cream); font-weight: 800; font-size: 14px; text-shadow: 0 1px 0 rgba(43,35,64,.5); }
+#touch .gas { right: 22px; bottom: 30px; width: 96px; height: 96px; }
+#touch .brake { right: 128px; bottom: 24px; width: 66px; height: 66px; }
+#touch .drift { right: 40px; bottom: 140px; width: 66px; height: 66px; }
+#touch .pad { position: fixed; left: 24px; bottom: 30px; color: rgba(255,243,220,.7); font-size: 12px; font-weight: 700; }
