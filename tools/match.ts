@@ -13,6 +13,8 @@ const { Terrain } = await import('../src/world/terrain');
 const { Match } = await import('../src/game/match');
 const { CameraRig } = await import('../src/render/cameraRig');
 const { emptyControls } = await import('../src/controls');
+const { Weapons } = await import('../src/game/weapons');
+const { Breakables } = await import('../src/world/breakables');
 
 const matches = Number(process.argv[2] ?? 2);
 const world = await initPhysics();
@@ -23,18 +25,41 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(24, 16 / 9, 2, 1200);
 const rig = new CameraRig(camera, track);
 const outs: string[] = [];
+const lastHit: { t: number; how: string }[] = [];
+const tally: Record<string, number> = {};
+const count = (k: string) => (tally[k] = (tally[k] ?? 0) + 1);
+let simT = 0;
 const match = new Match(world, track, terrain, scene, {
-  knockedOut: (r) => outs.push(`${r.name} out at ${match.t.toFixed(1)}s (${r.lostT > 0 ? 'fell' : 'left the picture'})`),
+  knockedOut: (r) => {
+    const h = lastHit[r.id];
+    const why = h && simT - h.t < 3 ? h.how : 'none';
+    count(`out after ${why}`);
+    outs.push(`${r.name} out at ${match.t.toFixed(1)}s (${r.lostT > 0 ? 'fell' : 'left the picture'}${why !== 'none' ? ', ' + why : ''})`);
+  },
 });
+// weapons, with nothing breakable about (the scenery isn't built here)
+const weapons = new Weapons(match, track, terrain, new Breakables(world), []);
+weapons.events = {
+  got: (_r, k) => count(`got ${k}`),
+  fired: (_r, k) => count(`fired ${k}`),
+  boom: (_x, _y, _z, _r, k) => count(`boom ${k}`),
+  hit: (v, _b, how) => {
+    count(`hit ${how}`);
+    lastHit[v.id] = { t: simT, how };
+  },
+};
+(match as unknown as { events: { roundStart?: () => void } }).events.roundStart = () => weapons.reset();
 let played = 0;
 match.start(0);
 const f0 = match.focus()!;
 rig.snap(f0.x, f0.y, f0.z);
 const dt = 1 / 60;
 let round = 0;
-let simT = 0;
 while (played < matches && simT < Number(process.env.SECS ?? 1800)) {
-  for (const r of match.racers) if (r.alive) r.car.update(STEP, match.controlsFor(r, () => emptyControls()));
+  const ctl = match.racers.map((r) => (r.alive ? match.controlsFor(r, () => emptyControls()) : emptyControls()));
+  weapons.camYaw = rig.yaw;
+  if (process.env.WEAPONS !== "0") weapons.step(STEP, ctl);
+  for (const r of match.racers) if (r.alive) r.car.update(STEP, ctl[r.id]);
   world.step();
   for (const r of match.racers) r.car.snapshot();
   match.afterStep(STEP);
@@ -61,3 +86,4 @@ while (played < matches && simT < Number(process.env.SECS ?? 1800)) {
   }
 }
 console.log(`simulated ${(simT / 60).toFixed(1)} min, ${round} rounds`);
+console.log(Object.entries(tally).sort().map(([k, v]) => `${k}: ${v}`).join(', '));

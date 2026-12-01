@@ -14,7 +14,8 @@ const el = (tag: string, cls: string, parent: HTMLElement, text = '') => {
 export class Hud {
   private root: HTMLElement;
   private board: HTMLElement;
-  private chips: { box: HTMLElement; pips: HTMLElement[]; name: HTMLElement }[] = [];
+  private chips: { box: HTMLElement; pips: HTMLElement[]; name: HTMLElement; arm: HTMLElement; armKey: string }[] = [];
+  private held: { box: HTMLElement; key: string }[] = [];
   private banner: HTMLElement;
   private sub: HTMLElement;
   readonly menu: HTMLElement;
@@ -37,8 +38,11 @@ export class Hud {
       const pipsBox = el('span', 'pips', box);
       const pips: HTMLElement[] = [];
       for (let i = 0; i < RULES.toWin; i++) pips.push(el('i', '', pipsBox));
-      this.chips.push({ box, pips, name });
+      const arm = el('span', 'arm gone', box);
+      this.chips.push({ box, pips, name, arm, armKey: '' });
     }
+    // what each person carries, big along the bottom
+    for (let i = 0; i < 2; i++) this.held.push({ box: el('div', `held gone p${i}`, this.root), key: '' });
     this.banner = el('div', 'banner', this.root);
     this.sub = el('div', 'banner-sub', this.root);
 
@@ -52,7 +56,8 @@ export class Hud {
     const b2 = el('button', 'go alt', row, '2 players') as HTMLButtonElement;
     b1.onclick = () => onStart(1);
     b2.onclick = () => onStart(2);
-    el('p', 'keys', card, 'Player 1: W A S D, Space to drift.  Player 2: arrow keys, Enter to drift.  One player can use either.  Gamepads work too.');
+    el('p', 'rule', card, 'Drive through the orange crates for a weapon. Out of the round? Drop bombs on the ones still in.');
+    el('p', 'keys', card, 'Player 1: W A S D, Space to drift, E to fire.  Player 2: arrow keys, Enter to drift, / to fire.  One player can use either.  Gamepads work too.');
     el('p', 'keys touch-only', card, 'On a phone: drag on the left to steer, buttons on the right.');
 
     // frame rate and quality
@@ -94,7 +99,40 @@ export class Hud {
     this.fpsEl.textContent = `${Math.round(fps)} fps${scale < 0.99 ? ` · ${Math.round(scale * 100)}% res` : ''}`;
   }
 
+  /** the weapon each car carries, on its chip: [label, colour] or null */
+  setArms(match: Match, arm: (r: Racer) => [string, string] | null) {
+    match.racers.forEach((r, i) => {
+      const c = this.chips[i];
+      const a = arm(r);
+      const key = a ? a[0] + a[1] : '';
+      if (key === c.armKey) return;
+      c.armKey = key;
+      c.arm.classList.toggle('gone', !a);
+      if (a) {
+        c.arm.textContent = a[0];
+        c.arm.style.background = a[1];
+      }
+    });
+  }
+
+  /** what person i carries and how to use it, along the bottom; null hides it */
+  setHeld(i: number, text: string | null, colour = '') {
+    const h = this.held[i];
+    const key = text ? text + colour : '';
+    if (key === h.key) return;
+    h.key = key;
+    h.box.classList.toggle('gone', !text);
+    if (text) {
+      h.box.textContent = text;
+      h.box.style.setProperty('--c', colour);
+      h.box.classList.remove('pop');
+      void h.box.offsetWidth;
+      h.box.classList.add('pop');
+    }
+  }
+
   update(match: Match, humanNames: (r: Racer) => string) {
+    this.root.classList.toggle('two', match.humans >= 2);
     match.racers.forEach((r, i) => {
       const c = this.chips[i];
       c.box.classList.toggle('out', !r.alive && match.state !== 'attract');

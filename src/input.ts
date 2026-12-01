@@ -10,7 +10,7 @@ addEventListener('keydown', (e) => {
   if (e.repeat) return;
   down.add(e.code);
   pressed.add(e.code);
-  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Slash', 'Quote'].includes(e.code)) e.preventDefault();
 });
 addEventListener('keyup', (e) => down.delete(e.code));
 addEventListener('blur', () => down.clear());
@@ -25,18 +25,20 @@ interface TouchState {
   gas: boolean;
   brake: boolean;
   drift: boolean;
+  fire: boolean;
 }
-const touch: TouchState = { steerId: null, steerX0: 0, steer: 0, gas: false, brake: false, drift: false };
+const touch: TouchState = { steerId: null, steerX0: 0, steer: 0, gas: false, brake: false, drift: false, fire: false };
 let touchSeen = false;
 
-function buttonAt(x: number, y: number): 'gas' | 'brake' | 'drift' | null {
+type TouchButton = 'gas' | 'brake' | 'drift' | 'fire';
+function buttonAt(x: number, y: number): TouchButton | null {
   const el = document.elementFromPoint(x, y) as HTMLElement | null;
   const b = el?.closest('[data-touch]') as HTMLElement | null;
-  return (b?.dataset.touch as 'gas' | 'brake' | 'drift') ?? null;
+  return (b?.dataset.touch as TouchButton) ?? null;
 }
 
 function refreshTouchButtons(e: TouchEvent) {
-  touch.gas = touch.brake = touch.drift = false;
+  touch.gas = touch.brake = touch.drift = touch.fire = false;
   for (const t of Array.from(e.touches)) {
     if (t.identifier === touch.steerId) continue;
     const b = buttonAt(t.clientX, t.clientY);
@@ -99,8 +101,8 @@ function deadzone(v: number, d = 0.15) {
 let padResetHeld = false;
 
 /** One player's controls. With one person playing, player 0 gets every key, the first gamepad and touch; with two,
- * player 0 has W A S D and Space (and the first gamepad and touch), player 1 the arrows and Enter (and the second
- * gamepad). */
+ * player 0 has W A S D, Space to drift and E or F to fire (and the first gamepad and touch), player 1 the arrows,
+ * Enter or right Shift to drift and / or ' to fire (and the second gamepad). */
 export function readControls(player = 0, split = false): Controls {
   const c = emptyControls();
   const p1 = player === 0;
@@ -111,12 +113,18 @@ export function readControls(player = 0, split = false): Controls {
   const hb = split
     ? p1
       ? any('Space', 'ShiftLeft')
-      : any('Enter', 'ShiftRight', 'Slash', 'Period')
+      : any('Enter', 'ShiftRight', 'NumpadEnter')
     : any('Space', 'ShiftLeft', 'ShiftRight');
+  const fire = split
+    ? p1
+      ? any('KeyE', 'KeyF', 'KeyQ', 'ControlLeft')
+      : any('Slash', 'Quote', 'Period', 'ControlRight', 'Numpad0')
+    : any('KeyE', 'KeyF', 'KeyQ', 'ControlLeft', 'ControlRight', 'Slash', 'KeyX');
   if (up) c.throttle = 1;
   if (dn) c.brake = 1;
   c.steer = (rt ? 1 : 0) - (lt ? 1 : 0);
   c.handbrake = hb;
+  c.fire = fire;
   c.reset = p1 && pressed.has('KeyR');
 
   // gamepad: the n-th connected pad belongs to player n
@@ -131,6 +139,7 @@ export function readControls(player = 0, split = false): Controls {
     c.throttle = Math.max(c.throttle, b(7), b(0));
     c.brake = Math.max(c.brake, b(6));
     if (b(1) > 0.5 || b(5) > 0.5) c.handbrake = true;
+    if (b(2) > 0.5 || b(4) > 0.5) c.fire = true;
     if (p1) {
       const r = b(3) > 0.5;
       if (r && !padResetHeld) c.reset = true;
@@ -144,6 +153,7 @@ export function readControls(player = 0, split = false): Controls {
     if (touch.gas) c.throttle = 1;
     if (touch.brake) c.brake = 1;
     if (touch.drift) c.handbrake = true;
+    if (touch.fire) c.fire = true;
   }
   return c;
 }

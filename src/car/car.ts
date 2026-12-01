@@ -171,6 +171,10 @@ export class Car {
   curr = { p: v3(), q: { x: 0, y: 0, z: 0, w: 1 } };
   speed = 0;
   forwardSpeed = 0;
+  /** tyre grip as a share of normal (oil on the road lowers it) */
+  gripScale = 1;
+  /** extra engine and top speed as a share (a ram charge raises it) */
+  boost = 0;
   /** how far the body is sliding sideways, radians (0 when gripping) */
   slideAngle = 0;
 
@@ -363,16 +367,16 @@ export class Car {
       const xs = alpha / s.peakSlip;
       const ax = Math.abs(xs);
       const curve = ax < 1 ? xs * (2 - ax) : Math.sign(xs) * (1 - s.slideDrop * smooth(1, 3.5, ax));
-      let grip = w.front ? s.gripFront : s.gripRear;
+      let grip = (w.front ? s.gripFront : s.gripRear) * this.gripScale;
       if (!w.front && c.handbrake) grip *= s.handbrakeGrip;
       let Fs = -curve * s.mu * grip * F;
 
       // along the wheel: drive, brakes, rolling resistance
       let Fx = 0;
       if (w.driven) {
-        const r = vf / s.topSpeed;
+        const r = vf / (s.topSpeed * (1 + this.boost * 0.4));
         const pull = r < 0 ? 1 : Math.max(0, 1 - Math.pow(r, 3));
-        Fx += (throttle * s.engine * pull) / driven;
+        Fx += (Math.max(throttle, this.boost > 0 ? 1 : 0) * s.engine * (1 + this.boost) * pull) / driven;
         if (reverse > 0) {
           const rr = -vf / s.reverseSpeed;
           Fx -= ((reverse * s.engine * 0.7) / driven) * Math.max(0, 1 - rr * rr);
@@ -383,7 +387,7 @@ export class Car {
       Fx -= wf * 10;
 
       // the friction circle: one budget for both directions
-      const cap = s.mu * F * (w.front ? 1 : grip > 0.9 ? 1.05 : 0.8);
+      const cap = s.mu * F * (w.front ? 1 : grip > 0.9 ? 1.05 : 0.8) * Math.max(0.2, this.gripScale);
       const L = Math.hypot(Fx, Fs);
       let over = 0;
       if (L > cap) {

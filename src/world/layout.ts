@@ -9,6 +9,8 @@ import type { Clearing } from './scenery';
 export interface Layout {
   windmill: { x: number; y: number; z: number; facing: number };
   fences: { a: number; b: number; side: number; out: number }[];
+  /** stretches of road along the top of a cliff, on side 1 (right) or -1 (left) */
+  cliffs: { a: number; b: number; side: number }[];
   bales: { x: number; y: number; z: number; rot: number }[];
   birds: { x: number; z: number }[];
   clearings: Clearing[];
@@ -83,5 +85,22 @@ export function courseLayout(track: Track, terrain: Terrain): Layout {
     clearings.push({ x: p.x, z: p.z, r: 5 });
   }
 
-  return { windmill, fences, bales, birds, clearings };
+  // the edge of every cliff the road runs along: where the land falls away more than 8 m within 7 m of the road
+  const cliffs: Layout['cliffs'] = [];
+  const N = track.samples.length;
+  for (const side of [-1, 1]) {
+    let start = -1;
+    for (let i = 0; i <= N; i++) {
+      const p = beside(i % N, side, 7);
+      const s = track.sample(i % N);
+      const steep = i < N && terrain.heightAt(s.x, s.z) - p.y > 8;
+      if (steep && start < 0) start = i;
+      if (!steep && start >= 0) {
+        if (i - start > 6) cliffs.push({ a: start, b: i - 1, side });
+        start = -1;
+      }
+    }
+  }
+
+  return { windmill, fences, cliffs, bales, birds, clearings };
 }
