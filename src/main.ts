@@ -248,9 +248,8 @@ async function boot() {
     breakables.reset();
     scorches.clear();
     hud.showMenu(menuOpen);
-    // online, the host starts the cars of everyone seated; the rule judges the picture at one shape for all
+    // online, the host starts the cars of everyone seated
     const host = session?.role === 'host' && session.started && humans > 0;
-    match.ruleAspect = host ? 16 / 9 : 0;
     match.start(humans, host ? session!.seats.map((x) => x.slot) : undefined);
     tell(['new']);
     const f = match.focus();
@@ -373,7 +372,6 @@ async function boot() {
     const was = session;
     session?.leave();
     session = null;
-    match.ruleAspect = 0;
     if (guest) exitGuest(false);
     else if (was?.started) startMatch(0);
     if (location.hash) history.replaceState(null, '', location.pathname + location.search);
@@ -614,8 +612,7 @@ async function boot() {
       for (const r of match.racers) if (r.alive) r.view.update(r.car, alpha);
       const mf = match.focus();
       f = mf;
-      rig.zoom = 1 - match.squeeze * 0.4;
-      if (mf) rig.update(dt, mf.x, mf.y, mf.z, mf.vx, mf.vz, mf.speed);
+      if (mf) rig.update(dt, mf.x, mf.y, mf.z, mf.vx, mf.vz, mf.speed, mf.spread);
     }
     if (topView) {
       HAZE.near.value = 5000;
@@ -626,7 +623,7 @@ async function boot() {
       view.camera.lookAt(0, 0, 0);
     }
     view.camera.updateMatrixWorld();
-    if (!guest) match.frame(dt, view.camera);
+    if (!guest) match.frame(dt);
     // the car you hear: the first player's, or whoever leads when nobody (or nobody left) is playing
     const me = online() ? match.racers[mySlot()] : match.racers.find((r) => r.human === 0);
     const you = (me && me.alive ? me : null) ?? match.leader();
@@ -696,7 +693,7 @@ async function boot() {
       hud.setFps(meter.fps, auto ? scaler.scale : 1);
     }
     hud.rematchHint = guest ? 'The host starts the rematch' : 'Press Enter or tap for a rematch';
-    hud.update(match, names);
+    hud.update(match, names, (r) => (online() ? r.id === mySlot() : r.human >= 0));
     hud.setArms(match, (r) => {
       const a = weapons.state.arms[r.id];
       if (match.state !== 'race' && match.state !== 'countdown') return null;

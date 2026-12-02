@@ -46,7 +46,7 @@ export function makeSnap(t: number, match: Match, weapons: Weapons, rig: CameraR
       q = body.rotation();
     b.push(p.x, p.y, p.z, q.x, q.y, q.z, q.w);
   }
-  const m = [STATES.indexOf(match.state), match.t, match.round, match.squeeze, match.humans, match.roundWinner?.id ?? -1, match.matchWinner?.id ?? -1];
+  const m = [STATES.indexOf(match.state), match.t, match.round, match.squeeze, match.humans, match.roundWinner?.id ?? -1, match.matchWinner?.id ?? -1, match.dangerId, match.danger, ...match.awards];
   return JSON.stringify({ t, m, c, cam: rig.state(), b, w: weapons.state, e: events } satisfies Snap, round);
 }
 
@@ -164,7 +164,7 @@ export function blendCam(a: number[], b: number[], u: number) {
 
 /** Put the match's numbers (state, clock, scores, who is in) from a snapshot. */
 export function applyMatch(match: Match, s: Snap) {
-  const [st, t, round, squeeze, humans, rw, mw] = s.m;
+  const [st, t, round, squeeze, humans, rw, mw, dangerId, danger, ...awards] = s.m;
   match.state = STATES[st] ?? 'race';
   match.t = t;
   match.round = round;
@@ -172,6 +172,9 @@ export function applyMatch(match: Match, s: Snap) {
   match.humans = humans;
   match.roundWinner = rw >= 0 ? match.racers[rw] : null;
   match.matchWinner = mw >= 0 ? match.racers[mw] : null;
+  match.dangerId = dangerId ?? -1;
+  match.danger = danger ?? 0;
+  if (awards.length === 4) match.awards = awards;
   match.racers.forEach((r, i) => {
     const c = s.c[i];
     if (!c) return;

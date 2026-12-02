@@ -17,6 +17,7 @@ export class Hud {
   private chips: { box: HTMLElement; pips: HTMLElement[]; name: HTMLElement; arm: HTMLElement; armKey: string }[] = [];
   private held: { box: HTMLElement; key: string }[] = [];
   private banner: HTMLElement;
+  private edge: HTMLElement;
   private sub: HTMLElement;
   readonly menu: HTMLElement;
   readonly perf: HTMLElement;
@@ -40,12 +41,15 @@ export class Hud {
       const name = el('span', 'name', box, r.name);
       const pipsBox = el('span', 'pips', box);
       const pips: HTMLElement[] = [];
+      if (RULES.toWin > 6) pipsBox.classList.add('many');
       for (let i = 0; i < RULES.toWin; i++) pips.push(el('i', '', pipsBox));
       const arm = el('span', 'arm gone', box);
       this.chips.push({ box, pips, name, arm, armKey: '' });
     }
     // what each person carries, big along the bottom
     for (let i = 0; i < 2; i++) this.held.push({ box: el('div', `held gone p${i}`, this.root), key: '' });
+    // a red glow along the edges when your car is the one about to drop out
+    this.edge = el('div', 'danger-edge', this.root);
     this.banner = el('div', 'banner', this.root);
     this.sub = el('div', 'banner-sub', this.root);
 
@@ -53,7 +57,16 @@ export class Hud {
     this.menu = el('div', 'menu', document.body);
     const card = el('div', 'menu-card', this.menu);
     el('h1', '', card, 'Tumbledown');
-    el('p', 'rule', card, 'Stay in the picture. Fall behind the camera or off the edge and you are out. The last car still rolling takes the round. First to five wins.');
+    el(
+      'p',
+      'rule',
+      card,
+      RULES.scoring === 'tug'
+        ? 'Keep up. The camera pulls back as the cars spread out, but only so far: when it can\'t, the car at the back is out. Fall off the land and you are out too. The last car rolling takes the round.'
+        : 'Keep up. The camera pulls back as the cars spread out, but only so far: when it can\'t, the car at the back is out. Fall off the land and you are out too. The last car rolling takes the round. First to five wins.',
+    );
+    if (RULES.scoring === 'tug')
+      el('p', 'rule', card, 'Everyone starts on 6 points. Win a round +2, second +1, second out −1, first out −2. First to 12 wins.');
     const row = el('div', 'menu-row', card);
     const b1 = el('button', 'go', row, '1 player') as HTMLButtonElement;
     const b2 = el('button', 'go alt', row, '2 players') as HTMLButtonElement;
@@ -136,10 +149,16 @@ export class Hud {
     }
   }
 
-  update(match: Match, humanNames: (r: Racer) => string) {
+  update(match: Match, humanNames: (r: Racer) => string, isMine: (r: Racer) => boolean = () => false) {
     this.root.classList.toggle('two', match.humans >= 2);
+    const racing = match.state === 'race';
+    const dangerCar = racing && match.dangerId >= 0 ? match.racers[match.dangerId] : null;
+    const mine = !!dangerCar && dangerCar.alive && isMine(dangerCar);
+    this.edge.classList.toggle('on', mine);
+    this.edge.style.opacity = mine ? String(0.35 + 0.65 * match.danger) : '';
     match.racers.forEach((r, i) => {
       const c = this.chips[i];
+      c.box.classList.toggle('danger', dangerCar === r && r.alive);
       c.box.classList.toggle('out', !r.alive && match.state !== 'attract');
       c.box.classList.toggle('lead', match.leader() === r && match.state === 'race');
       c.name.textContent = humanNames(r);
@@ -156,6 +175,14 @@ export class Hud {
       const w = match.roundWinner;
       big = w ? `${w.name} takes it` : 'Nobody left';
       small = `Round ${match.round}`;
+      if (RULES.scoring === 'tug') {
+        const ch = match.racers
+          .map((r) => ({ r, a: match.awards[r.id] }))
+          .filter((x) => x.a !== 0)
+          .sort((x, y) => y.a - x.a)
+          .map((x) => `${x.r.name} ${x.a > 0 ? '+' : '−'}${Math.abs(x.a)}`);
+        if (ch.length) small += ` · ${ch.join('  ')}`;
+      }
     } else if (match.state === 'matchOver') {
       const w = match.matchWinner!;
       big = `${w.name} wins!`;

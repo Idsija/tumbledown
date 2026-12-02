@@ -33,6 +33,14 @@ body.touch #help { display: none; }
 .chip .pips { display: flex; gap: 3px; }
 .chip .pips i { width: 7px; height: 7px; border-radius: 50%; background: rgba(43,35,64,.16); }
 .chip .pips i.on { background: var(--c); }
+.chip .pips.many { gap: 2px; }
+.chip .pips.many i { width: 5px; height: 5px; }
+.chip .pips.many i:nth-child(6n) { margin-right: 3px; }
+.chip.danger { animation: danger-pulse .5s ease-in-out infinite alternate; }
+@keyframes danger-pulse { from { box-shadow: 0 0 0 2px rgba(233,73,60,.35), 0 2px 0 rgba(43,35,64,.18); } to { box-shadow: 0 0 0 3px #e9493c, 0 2px 0 rgba(43,35,64,.18); } }
+.danger-edge { position: fixed; inset: 0; pointer-events: none; opacity: 0; transition: opacity .25s; box-shadow: inset 0 0 90px 18px rgba(233,73,60,.75); }
+.danger-edge.on { animation: danger-beat .5s ease-in-out infinite alternate; }
+@keyframes danger-beat { from { filter: brightness(.8); } to { filter: brightness(1.15); } }
 .banner { position: fixed; top: 19%; left: 0; right: 0; text-align: center; font-weight: 900; font-size: clamp(40px, 9vw, 96px); letter-spacing: -0.02em; color: var(--cream); text-shadow: 0 4px 0 rgba(43,35,64,.35); }
 .banner.pop { animation: pop .5s cubic-bezier(.2,1.6,.4,1); }
 @keyframes pop { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
