@@ -34,7 +34,7 @@ const match = new Match(world, track, terrain, scene, {
     const h = lastHit[r.id];
     const why = h && simT - h.t < 3 ? h.how : 'none';
     count(`out after ${why}`);
-    outs.push(`${r.name} out at ${match.t.toFixed(1)}s (${r.lostT > 0 ? 'fell' : 'left the picture'}${why !== 'none' ? ', ' + why : ''})`);
+    outs.push(`${r.name} out at ${match.t.toFixed(1)}s (${r.lostT > 0 ? 'fell' : 'dropped behind'}${why !== 'none' ? ', ' + why : ''})`);
   },
 });
 // weapons, with nothing breakable about (the scenery isn't built here)
@@ -65,11 +65,10 @@ while (played < matches && simT < Number(process.env.SECS ?? 1800)) {
   match.afterStep(STEP);
   for (const r of match.racers) if (r.alive) r.view.update(r.car, 1);
   const f = match.focus();
-  rig.zoom = 1 - match.squeeze * 0.4;
-  if (f) rig.update(dt, f.x, f.y, f.z, f.vx, f.vz, f.speed);
+  if (f) rig.update(dt, f.x, f.y, f.z, f.vx, f.vz, f.speed, f.spread);
   camera.updateMatrixWorld();
   const before = match.state;
-  match.frame(dt, camera);
+  match.frame(dt);
   simT += dt;
   if (process.env.DEBUG && Math.round(simT * 60) % 120 === 0) {
     const L = match.leader();

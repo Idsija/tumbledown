@@ -1,5 +1,6 @@
-// The camera: a long lens from high up, like looking down at a model railway. It frames a point a little ahead of
-// the cars and turns slowly with the road (never with the car itself, so a spin doesn't spin the world).
+// The camera: a long lens from high up, like looking down at a model railway. It frames the middle of the pack (a
+// little ahead when the cars are close together), pulls back as they spread out, and turns slowly with the road
+// (never with the car itself, so a spin doesn't spin the world).
 
 import * as THREE from 'three/webgpu';
 import type { Track } from '../track/track';
@@ -16,6 +17,10 @@ export const CAM = {
   distFast: 90,
   /** seconds of travel the frame looks ahead */
   lead: 0.45,
+  /** the furthest it pulls back to keep spread-out cars in the picture */
+  distMax: 120,
+  /** metres of ground around the two outermost cars that stay in the picture */
+  room: 16,
   /** how quickly it turns with the road, 1/s */
   turn: 1.1,
 };
@@ -35,8 +40,6 @@ export class CameraRig {
   }
   private dist = CAM.dist;
   private shake = 0;
-  /** closes the camera in (below 1) when a round drags on */
-  zoom = 1;
 
   constructor(
     private camera: THREE.PerspectiveCamera,
@@ -60,7 +63,10 @@ export class CameraRig {
     this.shake = Math.min(1.2, this.shake + amount);
   }
 
-  update(dt: number, x: number, y: number, z: number, vx: number, vz: number, speed: number) {
+  /** `spread`: metres between the two cars farthest apart, which both have to stay in the picture */
+  update(dt: number, x: number, y: number, z: number, vx: number, vz: number, speed: number, spread = 0) {
+    // the further apart the cars, the less the frame leans ahead (it would lose the one at the back)
+    const lean = Math.max(0, 1 - spread / 30);
     // look ahead along the road from the nearest point, so the frame leans into the next bend
     const near = this.track.nearest(x, z, 60);
     let ax = x + vx * CAM.lead,
@@ -79,7 +85,7 @@ export class CameraRig {
       while (d < -Math.PI) d += Math.PI * 2;
       this.yaw += d * (1 - Math.exp(-CAM.turn * dt));
       // frame a point ahead along the road, more of it at speed
-      const ahead = this.track.sample(near.i + Math.round(speed * CAM.lead * 1.2));
+      const ahead = this.track.sample(near.i + Math.round(speed * CAM.lead * 1.2 * lean));
       ax = x * 0.5 + (ahead.x + (x - this.track.sample(near.i).x)) * 0.5;
       az = z * 0.5 + (ahead.z + (z - this.track.sample(near.i).z)) * 0.5;
     }
@@ -87,8 +93,14 @@ export class CameraRig {
     this.target.x += (ax - this.target.x) * k;
     this.target.z += (az - this.target.z) * k;
     this.target.y += (y - this.target.y) * (1 - Math.exp(-2.5 * dt));
-    const wantDist = (CAM.dist + (CAM.distFast - CAM.dist) * Math.min(1, speed / 32)) * this.zoom;
-    this.dist += (wantDist - this.dist) * (1 - Math.exp(-1.2 * dt));
+    // far enough back for both outermost cars, up and down the picture and across it (at 70 m the picture shows
+    // about 44 m of ground deep and 53 m across on a 16:9 screen; narrower screens see less across)
+    const across = 0.76 * Math.min(1, this.camera.aspect / (16 / 9));
+    const fit = Math.max((spread + CAM.room) / 0.63, (spread + CAM.room) / across);
+    const wantDist = Math.min(CAM.distMax, Math.max(CAM.dist + (CAM.distFast - CAM.dist) * Math.min(1, speed / 32), fit));
+    // pull back quickly as the cars spread, close in gently
+    const rate = wantDist > this.dist ? 2.5 : 1.0;
+    this.dist += (wantDist - this.dist) * (1 - Math.exp(-rate * dt));
     this.place(dt);
   }
 

@@ -175,6 +175,8 @@ export class Car {
   gripScale = 1;
   /** extra engine and top speed as a share (a ram charge raises it) */
   boost = 0;
+  /** share of the top speed this driver reaches (a computer driver's handicap; 1 for people) */
+  pace = 1;
   /** how far the body is sliding sideways, radians (0 when gripping) */
   slideAngle = 0;
 
@@ -374,7 +376,7 @@ export class Car {
       // along the wheel: drive, brakes, rolling resistance
       let Fx = 0;
       if (w.driven) {
-        const r = vf / (s.topSpeed * (1 + this.boost * 0.4));
+        const r = vf / (s.topSpeed * this.pace * (1 + this.boost * 0.4));
         const pull = r < 0 ? 1 : Math.max(0, 1 - Math.pow(r, 3));
         Fx += (Math.max(throttle, this.boost > 0 ? 1 : 0) * s.engine * (1 + this.boost) * pull) / driven;
         if (reverse > 0) {
@@ -386,8 +388,9 @@ export class Car {
       if (!w.front && c.handbrake) Fx -= Math.sign(wf) * Math.min(s.mu * F * 0.5, (Math.abs(wf) * s.mass) / 4 / dt);
       Fx -= wf * 10;
 
-      // the friction circle: one budget for both directions
-      const cap = s.mu * F * (w.front ? 1 : grip > 0.9 ? 1.05 : 0.8) * Math.max(0.2, this.gripScale);
+      // the friction circle: one budget for both directions. The rear gets a little more while it grips fully and
+      // less with the handbrake on, so the handbrake (not plain throttle) is what kicks the tail out
+      const cap = s.mu * F * (w.front ? 1 : c.handbrake ? 0.8 : 1.05) * Math.max(0.2, this.gripScale);
       const L = Math.hypot(Fx, Fs);
       let over = 0;
       if (L > cap) {
@@ -473,8 +476,12 @@ export class Car {
     }
 
     // ---- on its roof or its side: after a moment, roll it back onto its wheels ----
-    if (up.y < 0.35 && sp < 5) {
+    // the reset button does the same at once, but only for a car that is stuck (on its side or roof, or barely
+    // moving and tipped over), so it can't be used to hop out of trouble
+    const stuck = up.y < 0.35 || (up.y < 0.7 && sp < 3);
+    if (stuck && sp < 5) {
       this.flipT += dt;
+      if (c.reset && this.flipT >= 0) this.flipT = 1;
       if (this.flipT > 0.8) {
         // a hop and a roll toward upright, around the car's own long axis
         const side = Math.sign(dot(up, { x: right.x, y: 0, z: right.z }) || 1);

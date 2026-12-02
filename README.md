@@ -1,7 +1,9 @@
 # Tumbledown
 
-An original top-down arcade racer for the browser. Four cars share one picture: fall behind the camera or tumble off
-a cliff and you are out of the round, and the last car left takes it. First to five rounds wins.
+An original top-down arcade racer for the browser. Four cars share one picture, and the camera pulls back as they
+spread out, but only so far: when it can't, the car at the back is out. Tumble off a cliff and you are out too. The
+last car left takes the round. Everyone starts on 6 points; a round gives +2 to the winner, +1 to the runner-up, −1 to
+the second car out and −2 to the first. First to 12 wins.
 
 Play it at **https://idsija.github.io/tumbledown/** (once GitHub Pages is switched on, see below).
 

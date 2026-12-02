@@ -1,5 +1,8 @@
-// A match: four cars, one camera that follows whoever is in front, and a simple rule. Fall behind the edge of the
-// picture or off the land and you're out; the last car still rolling takes the round; first to five rounds wins.
+// A match: four cars and one camera that keeps the car in front and the car at the back both in the picture,
+// pulling back as they spread out. It can only pull back so far: when the gap between the two cars farthest apart
+// reaches that limit, the one of them that is behind on the road is out. Falling off the land is out too. The last
+// car still rolling takes the round. Points go both ways (a tug of war): everyone starts on 6, the winner of a
+// round gets 2 and the runner-up 1, the first car out loses 2 and the second 1; first to 12 wins the match.
 // The next round starts where the last one ended, all cars side by side behind the winner's spot.
 
 import * as THREE from 'three/webgpu';
@@ -14,21 +17,32 @@ import { emptyControls, type Controls } from '../controls';
 import { STEP } from '../physics';
 
 export const RULES = {
-  /** rounds needed to win the match */
-  toWin: 5,
+  /** 'tug': points both ways, start on `tugStart`, first to `toWin`. 'rounds': one point a round, first to `toWin`. */
+  scoring: 'tug' as 'tug' | 'rounds',
+  /** points (or rounds) needed to win the match */
+  toWin: 12,
+  /** everyone's points at the start of a tug-of-war match */
+  tugStart: 6,
+  /** per round, by the order the cars went out: first out, second out, runner-up, winner */
+  tugAwards: [-2, -1, 1, 2],
+  /** after this many seconds of a match, nobody loses points any more, so it always comes to an end */
+  tugSoftLimit: 360,
   /** seconds of countdown before a round */
   countdown: 3,
-  /** how far past the edge of the picture a car may be before it's out (in screen halves) */
-  margin: 0.04,
-  /** seconds a car may be off the picture before it's out */
-  grace: 0.3,
-  /** after this many seconds of a round, the camera starts closing in and pulling ahead, so rounds don't drag */
-  squeezeAfter: 18,
+  /** metres between the two cars farthest apart at which the one behind is out (about ten car lengths) */
+  knockGap: 40,
+  /** what the limit closes in to when a round drags on */
+  knockGapMin: 24,
+  /** the car at the back is warned from this share of the limit */
+  warnAt: 0.75,
+  /** after this many seconds of a round, the limit starts closing in, so rounds don't drag */
+  squeezeAfter: 25,
   /** how long the squeeze takes to reach full */
   squeezeFor: 20,
-  /** and at this many seconds, whoever is in front takes the round */
-  timeLimit: 50,
+  /** and at this many seconds (a safety net, rarely reached), whoever is in front takes the round */
+  timeLimit: 90,
 };
+if (RULES.scoring === 'rounds') RULES.toWin = 5;
 
 export type MatchState = 'attract' | 'countdown' | 'race' | 'roundOver' | 'matchOver';
 
@@ -41,11 +55,10 @@ export interface Racer {
   /** which human plays it: 0 or 1, or -1 for the computer */
   human: number;
   style: DriverStyle;
-  /** a computer driver's top-speed handicap, 0.9..1 */
+  /** a computer driver's top-speed handicap, 0.95..1 */
   pace: number;
   alive: boolean;
-  /** seconds spent off the picture, or lost off the land */
-  offT: number;
+  /** seconds lost off the land */
   lostT: number;
   points: number;
   /** distance along the road, counting laps, metres */
@@ -82,13 +95,19 @@ export class Match {
   roundWinner: Racer | null = null;
   matchWinner: Racer | null = null;
   humans = 0;
-  /** online, every player's picture is judged as if it were this wide (width / height), whatever their screen */
-  ruleAspect = 0;
-  private ruleCam = new THREE.PerspectiveCamera();
-  /** how far the camera has closed in, 0..1, when a round drags on */
+  /** how far the knockout limit has closed in, 0..1, when a round drags on */
   squeeze = 0;
+  /** the two cars farthest apart and the gap between them, metres; `back` is the one of them behind on the road */
+  gap = 0;
+  back: Racer | null = null;
+  /** the car in danger of going out (-1: none) and how close it is, 0..1 */
+  dangerId = -1;
+  danger = 0;
+  /** each car's points change in the last round */
+  awards = [0, 0, 0, 0];
+  /** seconds since the match started */
+  matchT = 0;
   private outCount = 0;
-  private v = new THREE.Vector3();
 
   constructor(
     world: RAPIER.World,
@@ -109,7 +128,7 @@ export class Match {
       scene.add(view.root);
       this.racers.push({
         id: i, name: NAMES[i], colour: COLOURS[i], car, view, human: -1, style: styles[i], pace: 1, alive: true,
-        offT: 0, lostT: 0, points: 0, progress: 0, lastI: 0, safeI: 0, outOrder: -1, mistakeT: 0, mistakeWide: false, mistakeSteer: 0,
+        lostT: 0, points: 0, progress: 0, lastI: 0, safeI: 0, outOrder: -1, mistakeT: 0, mistakeWide: false, mistakeSteer: 0,
       });
     }
     this.gridAt(2);
@@ -125,10 +144,12 @@ export class Match {
     this.humans = seats ? seats.length : humans;
     this.racers.forEach((r, i) => {
       r.human = seats ? (seats.includes(i) ? i : -1) : i < humans ? i : -1;
-      r.points = 0;
-      r.pace = r.human >= 0 ? 1 : 0.92 + Math.random() * 0.07;
+      r.points = RULES.scoring === 'tug' ? RULES.tugStart : 0;
+      r.pace = r.human >= 0 ? 1 : 0.95 + Math.random() * 0.045;
     });
     this.round = 0;
+    this.matchT = 0;
+    this.awards = [0, 0, 0, 0];
     this.matchWinner = null;
     this.newRound(2);
   }
@@ -139,6 +160,10 @@ export class Match {
     this.roundWinner = null;
     this.outCount = 0;
     this.squeeze = 0;
+    this.gap = 0;
+    this.back = null;
+    this.dangerId = -1;
+    this.danger = 0;
     // the order on the grid is shuffled each round, so nobody always starts in front
     const order = this.racers.slice().sort(() => Math.random() - 0.5);
     order.forEach((r, k) => this.placeOnGrid(r, i, k));
@@ -170,7 +195,7 @@ export class Match {
     r.car.body.setEnabled(true);
     r.view.root.visible = true;
     r.alive = true;
-    r.offT = r.lostT = 0;
+    r.lostT = 0;
     r.outOrder = -1;
     const N = this.track.samples.length;
     r.lastI = ((si % N) + N) % N;
@@ -186,7 +211,10 @@ export class Match {
     // held on the line until the count reaches zero
     if (this.state === 'countdown') return { ...emptyControls(), brake: 1, handbrake: true };
     if (this.state === 'matchOver' && r !== this.matchWinner) return { ...emptyControls(), brake: 0.4 };
-    if (r.human >= 0) return human(r.human);
+    if (r.human >= 0) {
+      r.car.pace = 1;
+      return human(r.human);
+    }
     // now and then a computer driver gets it wrong for a moment: brakes too late and runs wide, or twitches
     if (r.mistakeT > 0) r.mistakeT -= STEP;
     else if (this.state === 'race' && Math.random() < STEP * 0.07) {
@@ -203,7 +231,8 @@ export class Match {
     let pace = r.pace;
     if (gap > 14) pace = 1;
     else if (lead === r && this.humans > 0) pace *= 0.96;
-    c.throttle *= pace;
+    // the handicap lowers the top speed (scaling the throttle alone barely did: the engine still reached it)
+    r.car.pace = pace;
     return c;
   }
 
@@ -239,31 +268,55 @@ export class Match {
     }
   }
 
-  /** Once a frame, after the camera has moved: who has fallen off the picture, and the round's clock. */
-  frame(dt: number, camera: THREE.PerspectiveCamera) {
+  /** The two cars farthest apart (cars already falling don't count), the gap between them, and which is behind. */
+  private measure() {
+    let live = this.racers.filter((r) => r.alive && r.lostT === 0);
+    if (live.length < 2) live = this.alive;
+    let a: Racer | null = null,
+      b: Racer | null = null,
+      best = -1;
+    for (let i = 0; i < live.length; i++)
+      for (let j = i + 1; j < live.length; j++) {
+        const p = live[i].car.body.translation(),
+          q = live[j].car.body.translation();
+        const d = Math.hypot(p.x - q.x, p.z - q.z);
+        if (d > best) {
+          best = d;
+          a = live[i];
+          b = live[j];
+        }
+      }
+    this.gap = Math.max(0, best);
+    this.back = a && b ? (a.progress < b.progress ? a : b) : null;
+    return { a, b };
+  }
+
+  /** the gap at which the car at the back is out, now */
+  get limit() {
+    return RULES.knockGap + (RULES.knockGapMin - RULES.knockGap) * this.squeeze;
+  }
+
+  /** Once a frame: who has dropped too far behind, and the round's clock. */
+  frame(dt: number) {
     this.t += dt;
+    if (this.state !== 'attract') this.matchT += dt;
     if (this.state === 'countdown' && this.t >= RULES.countdown) {
       this.state = 'race';
       this.t = 0;
       this.events.go?.();
     }
     if (this.state === 'race') {
-      if (this.ruleAspect) {
-        this.ruleCam.copy(camera);
-        this.ruleCam.aspect = this.ruleAspect;
-        this.ruleCam.updateProjectionMatrix();
-        camera = this.ruleCam;
-      }
       this.squeeze = Math.min(1, Math.max(0, (this.t - RULES.squeezeAfter) / RULES.squeezeFor));
-      for (const r of this.racers) {
-        if (!r.alive) continue;
-        const p = r.view.root.position;
-        this.v.set(p.x, p.y + 0.5, p.z).project(camera);
-        const m = 1 + RULES.margin;
-        const off = this.v.x < -m || this.v.x > m || this.v.y < -m || this.v.y > m + 0.1 || this.v.z > 1;
-        r.offT = off ? r.offT + dt : 0;
-        if (r.offT > RULES.grace) this.knockOut(r);
+      // the gap rule: the camera can only pull back so far, and the car left at the back is out
+      this.measure();
+      const lim = this.limit;
+      if (this.back && this.alive.length >= 2 && this.gap >= lim) {
+        this.knockOut(this.back);
+        this.measure();
       }
+      const share = this.alive.length >= 2 ? this.gap / lim : 0;
+      this.danger = Math.max(0, Math.min(1, (share - RULES.warnAt) / (1 - RULES.warnAt)));
+      this.dangerId = this.danger > 0 && this.back ? this.back.id : -1;
       const alive = this.alive;
       const humansLeft = alive.some((r) => r.human >= 0);
       // the round is over when one car is left; or, once every person is out, shortly after (no watching the
@@ -312,51 +365,56 @@ export class Match {
 
   private endRound() {
     this.humanGoneT = 0;
+    this.dangerId = -1;
+    this.danger = 0;
     // the winner is the last car still in, or if the people are all out, whoever of the rest is in front
     const w = this.leader();
     this.roundWinner = w;
-    if (w) {
-      w.points++;
-      if (w.points >= RULES.toWin) this.matchWinner = w;
+    this.awards = [0, 0, 0, 0];
+    if (RULES.scoring === 'rounds') {
+      if (w) {
+        w.points++;
+        this.awards[w.id] = 1;
+      }
+    } else {
+      // the order they finished in: out first to last, then any still in (computer cars when the people are all
+      // out) from furthest behind, the winner last
+      const out = this.racers.filter((r) => !r.alive).sort((a, b) => a.outOrder - b.outOrder);
+      const still = this.racers.filter((r) => r.alive && r !== w).sort((a, b) => a.progress - b.progress);
+      const order = [...out, ...still];
+      if (w) order.push(w);
+      const table = RULES.tugAwards;
+      order.forEach((r, k) => {
+        // the awards line up from the end: the winner gets the last, the runner-up the one before, and so on
+        let a = table[table.length - order.length + k] ?? 0;
+        // you can't win the match by coming second
+        if (r !== w && a > 0 && r.points + a >= RULES.toWin) a = 0;
+        // late in a long match nobody loses points, so it always comes to an end
+        if (a < 0 && this.matchT > RULES.tugSoftLimit) a = 0;
+        a = Math.max(-r.points, a);
+        r.points += a;
+        this.awards[r.id] = a;
+      });
     }
+    if (w && w.points >= RULES.toWin) this.matchWinner = w;
     this.state = 'roundOver';
     this.t = 0;
     this.events.roundWon?.(w);
   }
 
-  /** Where the shared camera should look: mostly at the leader, pulled a little back toward the pack. */
+  /** Where the shared camera should look: halfway between the two cars farthest apart, and how far apart they are
+   * (the camera pulls back to keep both in the picture). */
   focus() {
     const lead = this.leader();
-    const alive = this.alive;
     if (!lead) return null;
-    const lp = lead.view.root.position;
-    let cx = 0,
-      cz = 0,
-      cy = 0;
-    for (const r of alive) {
-      const p = r.view.root.position;
-      cx += p.x;
-      cy += p.y;
-      cz += p.z;
-    }
-    cx /= alive.length;
-    cy /= alive.length;
-    cz /= alive.length;
-    // never further back from the leader than this, so the leader stays well inside the frame
-    const k = 0.2;
-    let fx = lp.x + (cx - lp.x) * k,
-      fz = lp.z + (cz - lp.z) * k;
-    const d = Math.hypot(fx - lp.x, fz - lp.z);
-    if (d > 6) {
-      fx = lp.x + ((fx - lp.x) / d) * 6;
-      fz = lp.z + ((fz - lp.z) / d) * 6;
-    }
+    const { a, b } = this.measure();
     const v = lead.car.body.linvel();
-    // when a round drags on the frame pulls ahead of the leader, and whoever can't keep up drops out of it
-    const sp = Math.hypot(v.x, v.z) || 1;
-    const push = this.squeeze * 7;
-    fx += (v.x / sp) * push * Math.min(1, sp / 8);
-    fz += (v.z / sp) * push * Math.min(1, sp / 8);
-    return { x: fx, y: lp.y + (cy - lp.y) * k, z: fz, vx: v.x, vz: v.z, speed: lead.car.speed };
+    if (!a || !b) {
+      const p = lead.view.root.position;
+      return { x: p.x, y: p.y, z: p.z, vx: v.x, vz: v.z, speed: lead.car.speed, spread: 0 };
+    }
+    const p = a.view.root.position,
+      q = b.view.root.position;
+    return { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, z: (p.z + q.z) / 2, vx: v.x, vz: v.z, speed: lead.car.speed, spread: this.gap };
   }
 }
