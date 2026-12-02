@@ -41,7 +41,7 @@ export interface Racer {
   /** which human plays it: 0 or 1, or -1 for the computer */
   human: number;
   style: DriverStyle;
-  /** a computer driver's top-speed handicap, 0.9..1 */
+  /** a computer driver's top-speed handicap, 0.95..1 */
   pace: number;
   alive: boolean;
   /** seconds spent off the picture, or lost off the land */
@@ -126,7 +126,7 @@ export class Match {
     this.racers.forEach((r, i) => {
       r.human = seats ? (seats.includes(i) ? i : -1) : i < humans ? i : -1;
       r.points = 0;
-      r.pace = r.human >= 0 ? 1 : 0.92 + Math.random() * 0.07;
+      r.pace = r.human >= 0 ? 1 : 0.95 + Math.random() * 0.045;
     });
     this.round = 0;
     this.matchWinner = null;
@@ -186,7 +186,10 @@ export class Match {
     // held on the line until the count reaches zero
     if (this.state === 'countdown') return { ...emptyControls(), brake: 1, handbrake: true };
     if (this.state === 'matchOver' && r !== this.matchWinner) return { ...emptyControls(), brake: 0.4 };
-    if (r.human >= 0) return human(r.human);
+    if (r.human >= 0) {
+      r.car.pace = 1;
+      return human(r.human);
+    }
     // now and then a computer driver gets it wrong for a moment: brakes too late and runs wide, or twitches
     if (r.mistakeT > 0) r.mistakeT -= STEP;
     else if (this.state === 'race' && Math.random() < STEP * 0.07) {
@@ -203,7 +206,8 @@ export class Match {
     let pace = r.pace;
     if (gap > 14) pace = 1;
     else if (lead === r && this.humans > 0) pace *= 0.96;
-    c.throttle *= pace;
+    // the handicap lowers the top speed (scaling the throttle alone barely did: the engine still reached it)
+    r.car.pace = pace;
     return c;
   }
 

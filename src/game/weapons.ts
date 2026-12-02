@@ -28,12 +28,13 @@ export const TUNE = {
   crateBack: 7,
   rocketSpeed: 64,
   rocketLife: 2.4,
-  rocketBlast: 6.5,
-  mortarBlast: 8.5,
+  // blast radii: about one and a half car lengths, so a near miss on a wide road is a miss
+  rocketBlast: 4.8,
+  mortarBlast: 5.5,
   mortarFlight: 1.6,
-  mineBlast: 6.5,
+  mineBlast: 4.5,
   mineArm: 0.8,
-  strikeBlast: 6.5,
+  strikeBlast: 5,
   strikeFall: 1.1,
   strikeCool: 3.2,
   aimSpeed: 20,
@@ -43,6 +44,8 @@ export const TUNE = {
   oilGrip: 0.42,
   ramTime: 2.2,
   magnetTime: 2.8,
+  /** how hard a magnet drags the car it holds, m/s per second */
+  magnetPull: 11,
 };
 
 export interface Rocket {
@@ -271,8 +274,10 @@ export class Weapons {
     const live = this.match.alive.slice().sort((a, b) => b.progress - a.progress);
     const rank = live.length > 1 ? live.indexOf(r) / (live.length - 1) : 0.5;
     const front: Record<WeaponKind, number> = { rocket: 1.2, mortar: 0.4, mine: 3, oil: 3, ram: 1, magnet: 0.3 };
-    const back: Record<WeaponKind, number> = { rocket: 2, mortar: 3, mine: 0.6, oil: 0.6, ram: 1.6, magnet: 3 };
-    const w = KINDS.map((k) => front[k] + (back[k] - front[k]) * rank);
+    const back: Record<WeaponKind, number> = { rocket: 2.4, mortar: 3, mine: 0.6, oil: 0.6, ram: 1.8, magnet: 1.2 };
+    // only one lot of oil about at a time: none while a slick is down or someone carries oil
+    const oilAbout = this.state.slicks.length > 0 || this.state.arms.some((a) => a.kind === 'oil');
+    const w = KINDS.map((k) => (k === 'oil' && oilAbout ? 0 : front[k] + (back[k] - front[k]) * rank));
     let pick = Math.random() * w.reduce((x, y) => x + y, 0);
     for (let i = 0; i < KINDS.length; i++) if ((pick -= w[i]) <= 0) return KINDS[i];
     return 'rocket';
@@ -374,7 +379,7 @@ export class Weapons {
     return best;
   }
 
-  /** the car a magnet grabs: the nearest one in front, else the nearest one at all within reach */
+  /** the car a magnet grabs: the nearest one in front within reach (never one behind) */
   private magnetTarget(r: Racer) {
     const t = r.car.body.translation(),
       f = nose(r.car.body);
@@ -387,9 +392,8 @@ export class Weapons {
         dz = p.z - t.z;
       const d = Math.hypot(dx, dz);
       const ahead = (dx * f.x + dz * f.z) / (d || 1);
-      const score = d * (ahead > 0.3 ? 1 : 2.5);
-      if (d < 55 && score < bestD) {
-        bestD = score;
+      if (d < 55 && ahead > 0.3 && o.progress > r.progress && d < bestD) {
+        bestD = d;
         best = o;
       }
     }
@@ -579,7 +583,7 @@ export class Weapons {
       const mt = to.car.body.mass(),
         mf = from.car.body.mass();
       // the one grabbed is dragged back hard; the one holding the magnet is pulled forward a little
-      to.car.body.applyImpulse({ x: ux * 20 * mt * dt, y: 1.5 * mt * dt, z: uz * 20 * mt * dt }, true);
+      to.car.body.applyImpulse({ x: ux * TUNE.magnetPull * mt * dt, y: 1.5 * mt * dt, z: uz * TUNE.magnetPull * mt * dt }, true);
       from.car.body.applyImpulse({ x: -ux * 7 * mf * dt, y: 0, z: -uz * 7 * mf * dt }, true);
     }
   }
@@ -591,10 +595,10 @@ export class Weapons {
       const p = o.car.body.translation();
       let dx = p.x - x,
         dz = p.z - z;
-      const dy = p.y - y;
-      const d = Math.hypot(dx, dz, dy * 0.7);
-      if (d > r) continue;
-      const f = Math.pow(1 - d / r, 0.6) * power;
+      // a blast reaches as far sideways at any height within reach: a cylinder, not a ball
+      const d = Math.hypot(dx, dz);
+      if (d > r || Math.abs(p.y - y) > 3) continue;
+      const f = Math.pow(1 - d / r, 0.6) * power * (0.8 + Math.random() * 0.4);
       const l = Math.hypot(dx, dz);
       if (l < 0.3) {
         const a = Math.random() * Math.PI * 2;
@@ -605,7 +609,8 @@ export class Weapons {
         dz /= l;
       }
       const m = o.car.body.mass();
-      o.car.body.applyImpulse({ x: dx * f * 11 * m, y: (f * 10 + 2.5) * m, z: dz * f * 11 * m }, true);
+      // mostly up: a blast throws a car into the air more than along the road, and only as hard as it was hit
+      o.car.body.applyImpulse({ x: dx * f * 10 * m, y: f * 12.5 * m, z: dz * f * 10 * m }, true);
       o.car.body.applyTorqueImpulse({ x: (Math.random() - 0.5) * f * 4200, y: (Math.random() - 0.5) * f * 3000, z: (Math.random() - 0.5) * f * 4200 }, true);
       this.events.hit?.(o, by, 'blast');
     }
